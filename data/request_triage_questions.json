@@ -1,0 +1,73 @@
+{
+  "version": "1.0.0",
+  "description": "Fonte Única da Verdade (SSOT) das perguntas de avaliação crítica de solicitações (Erros e Melhorias) do Katalogo.",
+  "questions": [
+    {
+      "id": "what_is_it",
+      "number": 1,
+      "title": "O que é?",
+      "promptHint": "Explicação técnica objetiva do erro relatado ou da melhoria proposta e sua classificação (SOL-ERR-XXX vs. SOL-MEL-XXX).",
+      "active": true
+    },
+    {
+      "id": "is_it_valid",
+      "number": 2,
+      "title": "É algo válido de fazer?",
+      "promptHint": "Veredito crítico (✅ Sim / ⚠️ Com Ressalvas / ❌ Não): tem mérito técnico real, beneficia o fluxo de coleção (especialmente Latinhas e Multi-Coleção) ou já existe no app?",
+      "active": true
+    },
+    {
+      "id": "will_it_cause_problems",
+      "number": 3,
+      "title": "Vai gerar algum problema?",
+      "promptHint": "Riscos e efeitos colaterais: regressão no Modo Mercado offline, Android APK (Hermes), PWA/IndexedDB de 170+ fotos, SmartMergeEngine ou UX em 360px.",
+      "active": true
+    },
+    {
+      "id": "what_needs_to_be_done",
+      "number": 4,
+      "title": "O que teria que ser feito?",
+      "promptHint": "Nível de Alteração (🟢 Baixo / 🟡 Médio / 🟠 Alto / 🔴 Arquitetural), arquivos impactados e plano objetivo.",
+      "active": true
+    },
+    {
+      "id": "is_it_necessary",
+      "number": 5,
+      "title": "É necessário?",
+      "promptHint": "Prioridade real (🚨 Crítico, ⭐ Alto Valor, 🔹 Opcional ou 🛑 Contra-indicado).",
+      "active": true
+    }
+  ],
+  "specialists": [
+    {
+      "id": "collection-schema-architect",
+      "label": "🗂️ Arquiteto de Schemas Multi-Coleção",
+      "focus": "Templates dinâmicos, preset de Latinhas, normalização e detector anti-duplicata."
+    },
+    {
+      "id": "vision-catalog-engineer",
+      "label": "👁️ Engenheiro de Visão & Lote",
+      "focus": "Prompts JSON multimodais, BatchImportQueue (170+ fotos) e fallback offline/OpenFoodFacts."
+    },
+    {
+      "id": "mobile-ui-expert",
+      "label": "📱 Especialista UI/UX Multiplataforma",
+      "focus": "Prateleira, Modo 'Já Tenho?' de 1 mão, tema Claro Mercado/Escuro Vitrine e responsividade."
+    },
+    {
+      "id": "sync-offline-guardian",
+      "label": "🔄 Guardião de Sync & Offline-First",
+      "focus": "Repositório offline, mídia SHA-256 (Filesystem/IndexedDB), SmartMergeEngine e Drive."
+    },
+    {
+      "id": "android-apk-guardian",
+      "label": "🤖 Guardião de Android APK (Hermes)",
+      "focus": "Zero vazamento DOM, câmera/galeria, BackHandler e expo-sharing."
+    },
+    {
+      "id": "web-desktop-guardian",
+      "label": "💻 Guardião de Web & Desktop PWA",
+      "focus": "PWA instalável, Service Worker offline, IndexedDB e importação/exportação no PC."
+    }
+  ]
+}

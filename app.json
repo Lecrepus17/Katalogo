@@ -1,0 +1,82 @@
+{
+  "expo": {
+    "name": "Katalogo",
+    "slug": "katalogo",
+    "version": "0.1.0",
+    "orientation": "default",
+    "scheme": "com.katalogo.app",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0B0F17"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.katalogo.app",
+      "icon": "./assets/icon.png"
+    },
+    "android": {
+      "package": "com.katalogo.app",
+      "versionCode": 1,
+      "largeHeap": true,
+      "softwareKeyboardLayoutMode": "pan",
+      "usesCleartextTraffic": false,
+      "allowBackup": false,
+      "permissions": [
+        "android.permission.INTERNET",
+        "android.permission.CAMERA",
+        "android.permission.READ_MEDIA_IMAGES"
+      ],
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0B0F17"
+      }
+    },
+    "androidNavigationBar": {
+      "barStyle": "light-content"
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/favicon.png",
+      "name": "Katalogo",
+      "shortName": "Katalogo",
+      "lang": "pt-BR",
+      "scope": "/",
+      "themeColor": "#0B0F17",
+      "backgroundColor": "#0B0F17",
+      "display": "standalone"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-web-browser",
+      "expo-sharing",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Permitir que o Katalogo use a câmera para fotografar itens e ler códigos de barras."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Permitir que o Katalogo acesse suas fotos para catalogar itens individualmente ou em lote."
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": false
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      }
+    }
+  }
+}

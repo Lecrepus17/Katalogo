@@ -1,0 +1,11 @@
+{
+  "version": "0.1.0",
+  "versionCode": 1,
+  "releasedAt": "2026-12-13T00:00:00.000Z",
+  "highlights": [
+    "Fundação Offline-First Multi-Coleção com Preset nativo para Latinhas & Bebidas",
+    "Motor de IA Vision multimodal (Gemini Flash, OpenRouter, Groq, Ollama, Offline) + Fila em Lote",
+    "Modo Consulta Relâmpago 'Já Tenho?' com detector anti-duplicata e leitor de código de barras",
+    "Sincronização SmartMergeEngine + manifesto SHA-256 de imagens + PWA Desktop"
+  ]
+}

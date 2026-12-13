@@ -1,0 +1,41 @@
+node_modules/
+.expo/
+dist/
+web-build/
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.orig.*
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+.DS_Store
+*.pem
+*.apk
+*.aab
+
+# Agent teamwork scratch
+.agents/teamwork/
+
+# Bug screenshots drop folder (local workflow)
+docs/imagensDosProblemas/
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Native build and cache files
+android/.gradle/
+android/app/build/
+android/build/
+android/.kotlin/
+android/.idea/
+android/*.iml
+android/local.properties
+ios/build/
+ios/Pods/
+ios/*.xcworkspace/xcuserdata
+ios/*.xcodeproj/xcuserdata
