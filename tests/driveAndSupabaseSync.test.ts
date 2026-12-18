@@ -6,7 +6,12 @@ import {
   processAndStoreImage,
   storeRestoredMediaBase64,
 } from '../src/services/media/ImageStorageService';
-import { authenticateWithGoogleDrive } from '../src/services/sync/GoogleAuthService';
+import {
+  authenticateWithGoogleDrive,
+  ensureValidGoogleAccessToken,
+  isGoogleAccessTokenFresh,
+  TOKEN_REFRESH_MARGIN_MS,
+} from '../src/services/sync/GoogleAuthService';
 import { GoogleDriveSyncService } from '../src/services/sync/GoogleDriveSyncService';
 import {
   MinimalSupabaseClient,
@@ -14,7 +19,7 @@ import {
 } from '../src/services/sync/SupabaseSyncService';
 import { KatalogoBackupPayload } from '../src/services/sync/types';
 import { CatalogItem, Collection } from '../src/types/collection';
-import { resetAllTestMocks, setMockPlatform } from './setup';
+import { mockAuthSessionCalls, resetAllTestMocks, setMockPlatform } from './setup';
 
 beforeEach(() => {
   clearWebMediaMemoryCache();
@@ -62,19 +67,71 @@ function makeItem(
   };
 }
 
-test('GoogleAuthService autentica com OAuth na Web e PKCE no Android', async () => {
+test('GoogleAuthService solicita access_type=offline, salva refresh_token e renova silenciosamente', async () => {
   const missing = await authenticateWithGoogleDrive('');
   assert.equal(missing.ok, false);
 
+  // 1. Web sem clientSecret: token grant + renovação silenciosa prompt=none
   setMockPlatform('web');
   const webRes = await authenticateWithGoogleDrive('client-id-web.apps.googleusercontent.com');
   assert.equal(webRes.ok, true);
   assert.equal(webRes.accessToken, 'mock_google_oauth_token_123');
+  assert.ok(webRes.expiresAt && webRes.expiresAt > Date.now());
 
+  // 2. Android PKCE: solicita access_type=offline e recebe refresh_token permanente
   setMockPlatform('android');
   const androidRes = await authenticateWithGoogleDrive('client-id-android.apps.googleusercontent.com');
   assert.equal(androidRes.ok, true);
-  assert.ok(androidRes.accessToken);
+  assert.equal(androidRes.accessToken, 'mock_google_pkce_token_456');
+  assert.equal(androidRes.refreshToken, 'mock_google_refresh_token_permanent');
+  const androidAuthCall = mockAuthSessionCalls.find(
+    (c) => c.kind === 'auth_request' && c.config.clientId === 'client-id-android.apps.googleusercontent.com'
+  );
+  assert.equal(androidAuthCall?.config.extraParams?.access_type, 'offline');
+  assert.equal(androidAuthCall?.config.extraParams?.prompt, 'consent');
+
+  // 3. Renovação proativa: token perto de expirar dispara refreshAsync e preserva o refreshToken
+  const now = Date.now();
+  assert.equal(
+    isGoogleAccessTokenFresh({ accessToken: 'tok', expiresAt: now + TOKEN_REFRESH_MARGIN_MS + 60_000 }, now),
+    true
+  );
+  assert.equal(
+    isGoogleAccessTokenFresh({ accessToken: 'tok', expiresAt: now + 30_000 }, now),
+    false
+  );
+
+  const renewed = await ensureValidGoogleAccessToken({
+    session: {
+      accessToken: 'expired_token',
+      refreshToken: 'mock_google_refresh_token_permanent',
+      expiresAt: now - 10_000,
+    },
+    clientId: 'client-id-android.apps.googleusercontent.com',
+    nowMs: now,
+  });
+  assert.equal(renewed.ok, true);
+  assert.equal(renewed.refreshed, true);
+  assert.equal(renewed.accessToken, 'mock_google_refreshed_token_789');
+  assert.equal(renewed.session.refreshToken, 'mock_google_refresh_token_permanent');
+
+  // 4. Web sem refreshToken tenta renovação silenciosa via prompt=none + login_hint
+  setMockPlatform('web');
+  const webSilent = await ensureValidGoogleAccessToken({
+    session: {
+      accessToken: 'old_web_token',
+      expiresAt: now - 5_000,
+      userEmail: 'colecionador@gmail.com',
+    },
+    clientId: 'client-id-web.apps.googleusercontent.com',
+    nowMs: now,
+  });
+  assert.equal(webSilent.ok, true);
+  assert.equal(webSilent.refreshed, true);
+  const silentCall = mockAuthSessionCalls.find(
+    (c) => c.kind === 'auth_request' && c.config.extraParams?.prompt === 'none'
+  );
+  assert.equal(silentCall?.config.extraParams?.login_hint, 'colecionador@gmail.com');
 });
 
 test('GoogleDriveSyncService executa upload e download incremental de fotos SHA-256', async () => {

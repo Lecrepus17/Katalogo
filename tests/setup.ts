@@ -62,6 +62,7 @@ export const mockSecureStoreMap = new Map<string, string>();
 const mockFileSystemFiles = new Map<string, string>();
 export const mockShareCalls: Array<{ url: string; options?: any }> = [];
 export const mockAlertCalls: Array<{ title: string; message?: string }> = [];
+export const mockAuthSessionCalls: Array<{ kind: string; config: any }> = [];
 
 export const mockRouter = {
   push: (href: any) => mockRouter.history.push({ action: 'push', href }),
@@ -89,6 +90,7 @@ export function resetAllTestMocks(): void {
   mockFileSystemFiles.clear();
   mockShareCalls.length = 0;
   mockAlertCalls.length = 0;
+  mockAuthSessionCalls.length = 0;
   mockRouter.reset();
   setMockPlatform('web');
 }
@@ -232,15 +234,30 @@ Module.prototype.require = function (id: string) {
   if (id === 'expo-auth-session') {
     class MockAuthRequest {
       clientId: string;
+      responseType: string;
+      extraParams: Record<string, string>;
       codeVerifier = 'mock_verifier';
-      constructor(cfg: { clientId: string }) {
+      constructor(cfg: {
+        clientId: string;
+        responseType?: string;
+        extraParams?: Record<string, string>;
+      }) {
         this.clientId = cfg.clientId;
+        this.responseType = cfg.responseType || 'token';
+        this.extraParams = cfg.extraParams || {};
+        mockAuthSessionCalls.push({ kind: 'auth_request', config: cfg });
       }
       async promptAsync() {
+        if (this.responseType === 'code') {
+          return {
+            type: 'success',
+            params: { code: 'mock_auth_code_offline' },
+          };
+        }
         return {
           type: 'success',
           authentication: { accessToken: 'mock_google_oauth_token_123', expiresIn: 3600 },
-          params: { access_token: 'mock_google_oauth_token_123' },
+          params: { access_token: 'mock_google_oauth_token_123', expires_in: '3600' },
         };
       }
     }
@@ -249,10 +266,21 @@ Module.prototype.require = function (id: string) {
       ResponseType: { Token: 'token', Code: 'code' },
       makeRedirectUri: ({ scheme, path: p }: { scheme?: string; path?: string } = {}) =>
         `${scheme || 'com.katalogo.app'}://${p || 'oauthredirect'}`,
-      exchangeCodeAsync: async () => ({
-        accessToken: 'mock_google_pkce_token_456',
-        expiresIn: 3600,
-      }),
+      exchangeCodeAsync: async (cfg: any) => {
+        mockAuthSessionCalls.push({ kind: 'exchange_code', config: cfg });
+        return {
+          accessToken: 'mock_google_pkce_token_456',
+          refreshToken: 'mock_google_refresh_token_permanent',
+          expiresIn: 3600,
+        };
+      },
+      refreshAsync: async (cfg: any) => {
+        mockAuthSessionCalls.push({ kind: 'refresh_token', config: cfg });
+        return {
+          accessToken: 'mock_google_refreshed_token_789',
+          expiresIn: 3600,
+        };
+      },
     };
   }
 
