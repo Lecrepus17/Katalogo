@@ -1,7 +1,10 @@
-import { KatalogoBackupPayload, SmartMergeResult } from './types';
+import { ItemMediaAsset } from '../../types/collection';
+import { uint8ArrayToBase64 } from '../../utils/binary';
+import { KatalogoBackupPayload, MediaManifestEntry, SmartMergeResult } from './types';
 import { SmartMergeEngine, buildMediaManifestFromItems } from './SmartMergeEngine';
 
 export const DRIVE_FOLDER_NAME = 'Katalogo_Backup';
+export const DRIVE_PHOTOS_SUBFOLDER_NAME = 'photos';
 export const DRIVE_METADATA_FILENAME = 'katalogo_metadata_v1.json';
 const DRIVE_API_FILES = 'https://www.googleapis.com/drive/v3/files';
 const DRIVE_UPLOAD_FILES = 'https://www.googleapis.com/upload/drive/v3/files';
@@ -11,12 +14,21 @@ export interface DriveSyncSummary {
   message: string;
   mergeResult?: SmartMergeResult;
   uploadedPhotosCount: number;
+  downloadedPhotosCount: number;
+}
+
+export interface DrivePhotoSyncCallbacks {
+  uploadPhotoFn?: (sha256: string, photosFolderId: string) => Promise<string | null>;
+  downloadPhotoFn?: (
+    entry: MediaManifestEntry,
+    photosFolderId: string
+  ) => Promise<ItemMediaAsset | null>;
 }
 
 /**
  * Serviço desacoplado de sincronização com a pasta dedicada do Katalogo no Google Drive.
  * Opera 100% sobre REST API v3 usando Bearer Token OAuth fornecido pelo usuário/sessão,
- * sem apagar dados em caso de falha de rede.
+ * sincronizando metadados (SmartMergeEngine) e fotos incrementais por SHA-256 sem apagar dados em caso de falha.
  */
 export class GoogleDriveSyncService {
   public static buildBackupPayload(params: {
@@ -72,6 +84,115 @@ export class GoogleDriveSyncService {
     }
     const created = (await createRes.json()) as { id: string };
     return created.id;
+  }
+
+  public static async ensurePhotosSubfolder(
+    accessToken: string,
+    parentFolderId: string
+  ): Promise<string> {
+    const query = encodeURIComponent(
+      `name='${DRIVE_PHOTOS_SUBFOLDER_NAME}' and '${parentFolderId}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`
+    );
+    const listRes = await fetch(`${DRIVE_API_FILES}?q=${query}&fields=files(id,name)`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!listRes.ok) {
+      throw new Error(`Falha ao consultar subpasta de fotos no Drive (${listRes.status}).`);
+    }
+    const listJson = (await listRes.json()) as { files?: Array<{ id: string }> };
+    if (listJson.files && listJson.files.length > 0) {
+      return listJson.files[0].id;
+    }
+
+    const createRes = await fetch(DRIVE_API_FILES, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: DRIVE_PHOTOS_SUBFOLDER_NAME,
+        mimeType: 'application/vnd.google-apps.folder',
+        parents: [parentFolderId],
+      }),
+    });
+    if (!createRes.ok) {
+      throw new Error(`Falha ao criar subpasta photos no Drive (${createRes.status}).`);
+    }
+    const created = (await createRes.json()) as { id: string };
+    return created.id;
+  }
+
+  public static async uploadPhotoBase64(
+    accessToken: string,
+    photosFolderId: string,
+    sha256: string,
+    base64Data: string,
+    mimeType = 'image/jpeg'
+  ): Promise<string> {
+    const cleanB64 = base64Data
+      .replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '')
+      .replace(/[\r\n\s]+/g, '');
+    const fileName = `${sha256}.jpg`;
+
+    // Evita duplicação caso o arquivo já exista na pasta photos do Drive
+    const checkQuery = encodeURIComponent(
+      `name='${fileName}' and '${photosFolderId}' in parents and trashed=false`
+    );
+    const checkRes = await fetch(`${DRIVE_API_FILES}?q=${checkQuery}&fields=files(id)`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (checkRes.ok) {
+      const checkJson = (await checkRes.json()) as { files?: Array<{ id: string }> };
+      if (checkJson.files?.[0]?.id) {
+        return checkJson.files[0].id;
+      }
+    }
+
+    const boundary = 'katalogo_photo_boundary_9a3c1d';
+    const metadata = {
+      name: fileName,
+      parents: [photosFolderId],
+      mimeType,
+    };
+
+    const body =
+      `--${boundary}\r\n` +
+      `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+      `${JSON.stringify(metadata)}\r\n` +
+      `--${boundary}\r\n` +
+      `Content-Type: ${mimeType}\r\n` +
+      `Content-Transfer-Encoding: base64\r\n\r\n` +
+      `${cleanB64}\r\n` +
+      `--${boundary}--`;
+
+    const uploadRes = await fetch(`${DRIVE_UPLOAD_FILES}?uploadType=multipart`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': `multipart/related; boundary=${boundary}`,
+      },
+      body,
+    });
+    if (!uploadRes.ok) {
+      throw new Error(`Erro ao enviar foto ${sha256.slice(0, 8)} para o Drive (${uploadRes.status}).`);
+    }
+    const uploaded = (await uploadRes.json()) as { id: string };
+    return uploaded.id;
+  }
+
+  public static async downloadPhotoBase64(
+    accessToken: string,
+    driveFileId: string
+  ): Promise<string> {
+    const res = await fetch(`${DRIVE_API_FILES}/${driveFileId}?alt=media`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!res.ok) {
+      throw new Error(`Erro ao baixar foto do Drive (${res.status}).`);
+    }
+    const arrayBuffer = await res.arrayBuffer();
+    return uint8ArrayToBase64(new Uint8Array(arrayBuffer));
   }
 
   public static async fetchRemoteMetadata(
@@ -141,20 +262,29 @@ export class GoogleDriveSyncService {
   }
 
   /**
-   * Executa sincronização completa de metadados com SmartMergeEngine e retorna resumo incremental de fotos SHA-256.
+   * Executa sincronização completa de metadados com SmartMergeEngine e transfere incrementalmente
+   * as fotos SHA-256 faltantes (upload e download) na subpasta `Katalogo_Backup/photos`.
    */
   public static async syncWithGoogleDrive(
     accessToken: string,
     localPayload: KatalogoBackupPayload,
-    uploadPhotoFn?: (sha256: string, folderId: string) => Promise<string | null>
+    callbacksOrUploadFn?:
+      | DrivePhotoSyncCallbacks
+      | ((sha256: string, folderId: string) => Promise<string | null>)
   ): Promise<DriveSyncSummary> {
     if (!accessToken.trim()) {
       return {
         ok: false,
-        message: 'Informe um token OAuth válido do Google Drive antes de sincronizar.',
+        message: 'Conecte sua conta Google ou informe um token OAuth válido antes de sincronizar.',
         uploadedPhotosCount: 0,
+        downloadedPhotosCount: 0,
       };
     }
+
+    const callbacks: DrivePhotoSyncCallbacks =
+      typeof callbacksOrUploadFn === 'function'
+        ? { uploadPhotoFn: callbacksOrUploadFn }
+        : callbacksOrUploadFn || {};
 
     const folderId = await this.ensureAppFolder(accessToken);
     const { fileId, payload: remotePayload } = await this.fetchRemoteMetadata(
@@ -174,15 +304,61 @@ export class GoogleDriveSyncService {
           mediaManifest: {},
         });
 
+    const needsPhotosFolder =
+      (Boolean(callbacks.uploadPhotoFn) && mergeResult.photosToUpload.length > 0) ||
+      (Boolean(callbacks.downloadPhotoFn) && mergeResult.photosToDownload.length > 0);
+    const photosFolderId = needsPhotosFolder
+      ? await this.ensurePhotosSubfolder(accessToken, folderId)
+      : folderId;
+
     let uploadedPhotosCount = 0;
-    if (uploadPhotoFn && mergeResult.photosToUpload.length > 0) {
+    const uploadedDriveIds = new Map<string, string>();
+    if (callbacks.uploadPhotoFn && mergeResult.photosToUpload.length > 0) {
       for (const sha of mergeResult.photosToUpload) {
-        const driveId = await uploadPhotoFn(sha, folderId);
-        if (driveId && mergeResult.merged.mediaManifest[sha]) {
-          mergeResult.merged.mediaManifest[sha].driveFileId = driveId;
+        const driveId = await callbacks.uploadPhotoFn(sha, photosFolderId);
+        if (driveId) {
+          uploadedDriveIds.set(sha, driveId);
+          if (mergeResult.merged.mediaManifest[sha]) {
+            mergeResult.merged.mediaManifest[sha].driveFileId = driveId;
+          }
           uploadedPhotosCount++;
         }
       }
+    }
+
+    let downloadedPhotosCount = 0;
+    const restoredAssetsByHash = new Map<string, ItemMediaAsset>();
+    if (callbacks.downloadPhotoFn && mergeResult.photosToDownload.length > 0) {
+      for (const entry of mergeResult.photosToDownload) {
+        const restored = await callbacks.downloadPhotoFn(entry, photosFolderId);
+        if (restored) {
+          restoredAssetsByHash.set(entry.sha256, restored);
+          downloadedPhotosCount++;
+        }
+      }
+    }
+
+    // Propaga driveFileId enviado e URIs locais restauradas para os itens mesclados
+    if (uploadedDriveIds.size > 0 || restoredAssetsByHash.size > 0) {
+      mergeResult.merged.items = mergeResult.merged.items.map((item) => ({
+        ...item,
+        media: (item.media || []).map((asset) => {
+          const newDriveId = uploadedDriveIds.get(asset.sha256);
+          const restored = restoredAssetsByHash.get(asset.sha256);
+          return {
+            ...asset,
+            ...(newDriveId ? { driveFileId: newDriveId } : {}),
+            ...(restored
+              ? {
+                  uri: restored.uri,
+                  thumbnailUri: restored.thumbnailUri,
+                  byteSize: restored.byteSize ?? asset.byteSize,
+                }
+              : {}),
+          };
+        }),
+      }));
+      mergeResult.hasLocalChangesToApply = true;
     }
 
     if (mergeResult.hasRemoteChangesToUpload || !fileId || uploadedPhotosCount > 0) {
@@ -191,9 +367,10 @@ export class GoogleDriveSyncService {
 
     return {
       ok: true,
-      message: `Sincronizado com sucesso (${mergeResult.merged.items.length} itens, ${uploadedPhotosCount} foto(s) enviada(s)).`,
+      message: `Google Drive sincronizado (${mergeResult.merged.items.length} itens • ${uploadedPhotosCount} foto(s) enviada(s) • ${downloadedPhotosCount} baixada(s)).`,
       mergeResult,
       uploadedPhotosCount,
+      downloadedPhotosCount,
     };
   }
 }

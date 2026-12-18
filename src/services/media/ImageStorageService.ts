@@ -295,3 +295,103 @@ export async function readStoredMediaBase64(asset: ItemMediaAsset): Promise<stri
     return null;
   }
 }
+
+/**
+ * Verifica se a mídia identificada pelo hash SHA-256 já está armazenada localmente.
+ */
+export async function hasLocalMedia(
+  sha256: string,
+  asset?: Pick<ItemMediaAsset, 'uri' | 'thumbnailUri'>
+): Promise<boolean> {
+  if (!sha256) return false;
+  if (Platform.OS === 'web') {
+    const stored = await readFromWebMediaStore(sha256);
+    return Boolean(stored?.fullDataUri);
+  }
+
+  try {
+    const { fullDir } = await ensureNativeDirectories();
+    const candidate =
+      asset?.uri && asset.uri.startsWith('file://') ? asset.uri : `${fullDir}${sha256}.jpg`;
+    const info = await FileSystem.getInfoAsync(candidate);
+    return Boolean(info.exists);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Restaura localmente uma foto obtida de um backup `.zip`, Google Drive ou Supabase a partir do seu Base64,
+ * mantendo o armazenamento desacoplado por SHA-256 (IndexedDB na Web / Filesystem no Android & iOS).
+ */
+export async function storeRestoredMediaBase64(
+  sha256: string,
+  base64Payload: string,
+  options?: {
+    mimeType?: string;
+    isPrimary?: boolean;
+    driveFileId?: string;
+    createdAt?: string;
+  }
+): Promise<ItemMediaAsset> {
+  const mimeType = options?.mimeType || 'image/jpeg';
+  const cleanBase64 = base64Payload
+    .replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '')
+    .replace(/[\r\n\s]+/g, '');
+  const resolvedSha = sha256 || (await computeBase64Sha256(cleanBase64));
+  const byteSize = Math.round((cleanBase64.length * 3) / 4);
+  const createdAt = options?.createdAt || new Date().toISOString();
+
+  if (Platform.OS === 'web') {
+    const existing = await readFromWebMediaStore(resolvedSha);
+    const fullDataUri = existing?.fullDataUri || `data:${mimeType};base64,${cleanBase64}`;
+    const thumbDataUri = existing?.thumbDataUri || fullDataUri;
+    if (!existing) {
+      await saveToWebMediaStore(resolvedSha, fullDataUri, thumbDataUri);
+    }
+
+    return {
+      id: `media_${resolvedSha.slice(0, 12)}`,
+      sha256: resolvedSha,
+      uri: `idb://full/${resolvedSha}`,
+      thumbnailUri: thumbDataUri,
+      mimeType,
+      byteSize,
+      isPrimary: options?.isPrimary ?? true,
+      driveFileId: options?.driveFileId,
+      createdAt,
+    };
+  }
+
+  const { fullDir, thumbDir } = await ensureNativeDirectories();
+  const targetFullUri = `${fullDir}${resolvedSha}.jpg`;
+  const targetThumbUri = `${thumbDir}${resolvedSha}_thumb.jpg`;
+
+  const [fullInfo, thumbInfo] = await Promise.all([
+    FileSystem.getInfoAsync(targetFullUri),
+    FileSystem.getInfoAsync(targetThumbUri),
+  ]);
+
+  if (!fullInfo.exists && cleanBase64) {
+    await FileSystem.writeAsStringAsync(targetFullUri, cleanBase64, {
+      encoding: FileSystem.EncodingType?.Base64 || 'base64',
+    });
+  }
+  if (!thumbInfo.exists && cleanBase64) {
+    await FileSystem.writeAsStringAsync(targetThumbUri, cleanBase64, {
+      encoding: FileSystem.EncodingType?.Base64 || 'base64',
+    });
+  }
+
+  return {
+    id: `media_${resolvedSha.slice(0, 12)}`,
+    sha256: resolvedSha,
+    uri: targetFullUri,
+    thumbnailUri: targetThumbUri,
+    mimeType,
+    byteSize,
+    isPrimary: options?.isPrimary ?? true,
+    driveFileId: options?.driveFileId,
+    createdAt,
+  };
+}

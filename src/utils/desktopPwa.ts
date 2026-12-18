@@ -138,6 +138,47 @@ export function downloadTextFileOnWeb(
 }
 
 /**
+ * Baixa um arquivo binário (ex.: backup `.zip`) diretamente no computador (Web) com guarda Hermes-safe.
+ */
+export function downloadBinaryFileOnWeb(
+  filename: string,
+  bytes: Uint8Array,
+  mimeType = 'application/zip'
+): boolean {
+  if (
+    Platform.OS !== 'web' ||
+    typeof document === 'undefined' ||
+    typeof Blob === 'undefined' ||
+    typeof URL === 'undefined' ||
+    typeof URL.createObjectURL !== 'function'
+  ) {
+    return false;
+  }
+
+  try {
+    const copy = new Uint8Array(bytes.length);
+    copy.set(bytes);
+    const blob = new Blob([copy], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
+    anchor.click();
+    setTimeout(() => {
+      try {
+        anchor.parentNode?.removeChild(anchor);
+        URL.revokeObjectURL(url);
+      } catch {}
+    }, 1000);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Seleciona múltiplos arquivos de imagem no navegador Desktop via input file (drag-and-drop / seletor do PC).
  */
 export function pickMultipleImageFilesOnWeb(): Promise<Array<{ uri: string; fileName: string }>> {

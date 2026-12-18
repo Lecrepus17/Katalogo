@@ -1,4 +1,4 @@
-const CACHE_NAME = 'katalogo-pwa-v1';
+const CACHE_NAME = 'katalogo-pwa-v3';
 const APP_SHELL_ASSETS = ['/', '/manifest.json', '/favicon.png', '/icon-512.png'];
 
 self.addEventListener('install', (event) => {

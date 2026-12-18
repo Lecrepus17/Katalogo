@@ -16,6 +16,7 @@ afterEach(async () => {
 
 test('renderiza Prateleira, carrega exemplos e filtra por busca offline', async () => {
   const screen = await renderWithProviders(<ShelfScreen />);
+  assert.ok(screen.getByTestId('katalogo-brand-logo'));
   assert.ok(screen.getByText('Minha Coleção de Latinhas'));
 
   const seedBtn = screen.getByTestId('seed-demo-cans-btn');
@@ -44,11 +45,15 @@ test('Modo "Já Tenho?" detecta lata cadastrada e alterna para Foto IA / Lote', 
   assert.ok(check.getByText(/Importação em Lote/));
 
   await check.firePress(check.getByTestId('mode-tab-market'));
-  await check.fireChangeText(check.getByTestId('market-check-input'), 'Monster');
+  await check.fireChangeText(check.getByTestId('market-check-input'), 'Monster Ultra Melancia 473ml');
   assert.ok(check.getByTestId('duplicate-alert-banner'));
+
+  // Atalho 1-toque do Modo Mercado para cadastrar ou salvar na Wishlist
+  assert.ok(check.getByTestId('market-go-to-add-btn'));
+  await check.firePress(check.getByTestId('market-quick-wishlist-btn'));
 });
 
-test('CollectionsAndStatsScreen cria nova coleção multi-template e SettingsScreen alterna provedor IA', async () => {
+test('CollectionsAndStatsScreen cria, renomeia, adiciona campo customizado e SettingsScreen exibe Fase 2', async () => {
   const colScreen = await renderWithProviders(<CollectionsAndStatsScreen />);
   await colScreen.firePress(colScreen.getByTestId('preset-card-preset_diecast'));
   await colScreen.fireChangeText(
@@ -58,9 +63,21 @@ test('CollectionsAndStatsScreen cria nova coleção multi-template e SettingsScr
   await colScreen.firePress(colScreen.getByTestId('create-collection-btn'));
   assert.ok(colScreen.getByText('Painel: Hot Wheels JDM'));
 
+  // Renomeia coleção padrão
+  await colScreen.firePress(colScreen.getByTestId('edit-collection-col_default_latinhas'));
+  await colScreen.fireChangeText(
+    colScreen.getByTestId('edit-collection-name-col_default_latinhas'),
+    'Latinhas Premium'
+  );
+  await colScreen.firePress(colScreen.getByTestId('save-collection-edit-col_default_latinhas'));
+  assert.ok(colScreen.getByText('Latinhas Premium'));
+
   const settingsScreen = await renderWithProviders(<SettingsScreen />, { platform: 'android' });
   await settingsScreen.firePress(settingsScreen.getByTestId('ai-provider-ollama'));
   assert.ok(settingsScreen.getByText(/URL do Ollama Local/));
+  assert.ok(settingsScreen.getByTestId('export-zip-btn'));
+  assert.ok(settingsScreen.getByTestId('google-oauth-connect-btn'));
+  assert.ok(settingsScreen.getByTestId('supabase-sync-btn'));
 });
 
 test('Auditoria Android Hermes: nenhum arquivo src/ usa window/document/indexedDB sem guarda Platform.OS === web', () => {

@@ -66,6 +66,9 @@ export default function CheckAndAddScreen() {
   const [barcodeLoading, setBarcodeLoading] = useState(false);
   const [barcodeReport, setBarcodeReport] = useState<DuplicateDetectionResult | null>(null);
   const [barcodeSourceLabel, setBarcodeSourceLabel] = useState<string | undefined>(undefined);
+  const [barcodeSuggestedFields, setBarcodeSuggestedFields] = useState<
+    Record<string, CustomFieldValue>
+  >({});
 
   // --- Estado Modo 2: Cadastro Único (Foto IA Vision / Manual) ---
   const [draftFields, setDraftFields] = useState<Record<string, CustomFieldValue>>({});
@@ -77,6 +80,48 @@ export default function CheckAndAddScreen() {
   const [visionConfidence, setVisionConfidence] = useState<number | undefined>(undefined);
   const [analyzingPhoto, setAnalyzingPhoto] = useState(false);
   const [savingItem, setSavingItem] = useState(false);
+
+  // --- Estado Modo 3: Edição Inline na Fila em Lote ---
+  const [editingBatchId, setEditingBatchId] = useState<string | null>(null);
+  const [batchEditFields, setBatchEditFields] = useState<Record<string, CustomFieldValue>>({});
+  const [batchEditBarcode, setBatchEditBarcode] = useState('');
+  const [batchEditStatus, setBatchEditStatus] = useState<ItemStatus>('in_collection');
+
+  const batchEditableFields = useMemo(() => {
+    const priorityKeys = Array.from(
+      new Set([
+        ...activeTemplate.titleFieldKeys,
+        ...activeTemplate.subtitleFieldKeys,
+        ...activeTemplate.quickFacetKeys,
+      ])
+    );
+    const prioritized = priorityKeys
+      .map((k) => activeTemplate.fields.find((f) => f.key === k))
+      .filter((f): f is NonNullable<typeof f> => Boolean(f && (f.type === 'text' || f.type === 'number')));
+    if (prioritized.length > 0) return prioritized.slice(0, 5);
+    return activeTemplate.fields
+      .filter((f) => f.type === 'text' || f.type === 'number')
+      .slice(0, 4);
+  }, [activeTemplate]);
+
+  const parseMarketQueryFields = (queryText: string): Record<string, CustomFieldValue> => {
+    const q = queryText.trim();
+    if (!q) return {};
+    const primaryKey = activeTemplate.titleFieldKeys[0] || 'marca';
+    const secondaryKey =
+      activeTemplate.titleFieldKeys[2] || activeTemplate.titleFieldKeys[1] || 'sabor';
+    const volumeMatch = q.match(/(\d{2,4})\s*ml/i);
+    const cleaned = volumeMatch ? q.replace(volumeMatch[0], '').trim() : q;
+    const tokens = cleaned.split(/\s+/).filter(Boolean);
+    const candidateFields: Record<string, CustomFieldValue> = {
+      ...(tokens[0] ? { [primaryKey]: tokens[0] } : { [primaryKey]: q }),
+      ...(tokens.length > 1 ? { [secondaryKey]: tokens.slice(1).join(' ') } : {}),
+    };
+    if (volumeMatch) {
+      candidateFields.volumeMl = Number(volumeMatch[1]);
+    }
+    return candidateFields;
+  };
 
   const suggestedBrands = useMemo(() => {
     const counts = new Map<string, number>();
@@ -95,23 +140,68 @@ export default function CheckAndAddScreen() {
   const marketTextReport = useMemo<DuplicateDetectionResult | null>(() => {
     const q = marketQuery.trim();
     if (!q) return null;
-    const primaryKey = activeTemplate.titleFieldKeys[0] || 'marca';
-    const secondaryKey = activeTemplate.titleFieldKeys[2] || activeTemplate.titleFieldKeys[1] || 'sabor';
-    const tokens = q.split(/\s+/).filter(Boolean);
-    const candidateFields: Record<string, CustomFieldValue> = {
-      [primaryKey]: tokens[0] || q,
-      ...(tokens.length > 1 ? { [secondaryKey]: tokens.slice(1).join(' ') } : {}),
-    };
-    const volumeMatch = q.match(/(\d{3})\s*ml/i);
-    if (volumeMatch) {
-      candidateFields.volumeMl = Number(volumeMatch[1]);
-    }
+    const candidateFields = parseMarketQueryFields(q);
     return detectDuplicatesAndSimilars(
       { customFields: candidateFields },
       activeItems,
       activeTemplate
     );
   }, [marketQuery, activeItems, activeTemplate]);
+
+  const activeMarketReport = barcodeReport || marketTextReport;
+
+  const buildMarketPrefillFields = (): Record<string, CustomFieldValue> => {
+    const fromText = parseMarketQueryFields(marketQuery);
+    return normalizeCustomFieldsForTemplate(
+      { ...fromText, ...barcodeSuggestedFields } as Record<string, unknown>,
+      activeTemplate
+    );
+  };
+
+  const handleMarketGoToAdd = () => {
+    const prefilled = buildMarketPrefillFields();
+    setDraftFields(prefilled);
+    if (marketBarcode) setDraftBarcode(marketBarcode);
+    setDraftStatus('in_collection');
+    setMode('single_photo');
+  };
+
+  const handleMarketQuickWishlist = async () => {
+    const prefilled = buildMarketPrefillFields();
+    if (Object.keys(prefilled).length === 0 && !marketBarcode.trim()) {
+      showAppAlert('Informe um item', 'Digite o nome/sabor ou escaneie o código antes de salvar na Wishlist.');
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const displayTitle =
+      buildItemDisplayTitle(prefilled, activeTemplate) ||
+      marketQuery.trim() ||
+      `Código ${marketBarcode}`;
+    const wishlistItem: CatalogItem = {
+      id: `item_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      collectionId: activeCollection.id,
+      templateId: activeTemplate.id,
+      displayTitle,
+      status: 'wishlist',
+      codigoBarras: marketBarcode.trim() || undefined,
+      tags: ['wishlist', 'modo-mercado'],
+      customFields: prefilled,
+      media: [],
+      searchTokens: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    wishlistItem.searchTokens = buildItemSearchTokens(wishlistItem, activeTemplate);
+    await upsertItem(wishlistItem);
+
+    setMarketQuery('');
+    setMarketBarcode('');
+    setBarcodeReport(null);
+    setBarcodeSourceLabel(undefined);
+    setBarcodeSuggestedFields({});
+    showAppAlert('Salvo na Wishlist!', `"${wishlistItem.displayTitle}" adicionado à sua lista de desejos.`);
+  };
 
   // Verificação anti-duplicata ao vivo enquanto preenche o formulário de cadastro
   const liveFormDuplicateReport = useMemo<DuplicateDetectionResult | null>(() => {
@@ -145,8 +235,11 @@ export default function CheckAndAddScreen() {
       setBarcodeSourceLabel(res.sourceLabel);
 
       if (res.suggestedFields && Object.keys(res.suggestedFields).length > 0) {
+        setBarcodeSuggestedFields(res.suggestedFields);
         setDraftFields((prev) => ({ ...res.suggestedFields, ...prev }));
         setDraftBarcode(res.barcode);
+      } else {
+        setBarcodeSuggestedFields({});
       }
     } finally {
       setBarcodeLoading(false);
@@ -428,12 +521,53 @@ export default function CheckAndAddScreen() {
               </View>
 
               <DuplicateAlertBanner
-                report={barcodeReport || marketTextReport}
+                report={activeMarketReport}
                 template={activeTemplate}
                 onSelectItem={(id) =>
                   router.push({ pathname: '/item/[id]', params: { id } })
                 }
               />
+
+              {activeMarketReport &&
+              (activeMarketReport.verdict === 'not_found' ||
+                activeMarketReport.verdict === 'similar_warning') ? (
+                <View
+                  style={[
+                    styles.box,
+                    { backgroundColor: colors.surface, borderColor: colors.border },
+                  ]}
+                >
+                  <Text style={[styles.metaNote, { color: colors.textSecondary }]}>
+                    Atalho rápido 1-toque do Modo Mercado:
+                  </Text>
+                  <View style={styles.actionRow}>
+                    <TouchableOpacity
+                      testID="market-go-to-add-btn"
+                      onPress={handleMarketGoToAdd}
+                      style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
+                    >
+                      <Ionicons name="camera-outline" size={16} color={colors.primaryText} />
+                      <Text style={[styles.primaryBtnText, { color: colors.primaryText }]}>
+                        Cadastrar com Foto IA
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      testID="market-quick-wishlist-btn"
+                      onPress={handleMarketQuickWishlist}
+                      style={[
+                        styles.secondaryBtn,
+                        { backgroundColor: colors.surfaceElevated, borderColor: colors.primary },
+                      ]}
+                    >
+                      <Ionicons name="bookmark-outline" size={16} color={colors.primary} />
+                      <Text style={[styles.secondaryBtnText, { color: colors.primary }]}>
+                        + Salvar na Wishlist
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : null}
             </View>
           ) : null}
 
@@ -640,90 +774,292 @@ export default function CheckAndAddScreen() {
                           Salvar Aprovados ({batchProgress.approved})
                         </Text>
                       </TouchableOpacity>
+
+                      {batchProgress.errors > 0 ? (
+                        <TouchableOpacity
+                          onPress={() =>
+                            batchQueue.retryFailed({
+                              collectionId: activeCollection.id,
+                              template: activeTemplate,
+                              config: aiConfig,
+                              existingItems: activeItems,
+                            })
+                          }
+                          style={[
+                            styles.secondaryBtn,
+                            { borderColor: colors.warning, backgroundColor: colors.surfaceElevated },
+                          ]}
+                        >
+                          <Text style={[styles.secondaryBtnText, { color: colors.warning }]}>
+                            Retentar Erros ({batchProgress.errors})
+                          </Text>
+                        </TouchableOpacity>
+                      ) : null}
+
+                      <TouchableOpacity
+                        onPress={() => {
+                          setEditingBatchId(null);
+                          batchQueue.clearCompletedOrAll(false);
+                        }}
+                        style={[
+                          styles.secondaryBtn,
+                          { borderColor: colors.border, backgroundColor: colors.surfaceElevated },
+                        ]}
+                      >
+                        <Text style={[styles.secondaryBtnText, { color: colors.textMuted }]}>
+                          Limpar Fila
+                        </Text>
+                      </TouchableOpacity>
                     </View>
                   </View>
                 ) : null}
               </View>
 
-              {batchItems.map((qItem) => (
-                <View
-                  key={qItem.queueId}
-                  style={[
-                    styles.batchCard,
-                    { backgroundColor: colors.surface, borderColor: colors.border },
-                  ]}
-                >
-                  <Image
-                    source={{
-                      uri: qItem.mediaAsset?.thumbnailUri || qItem.sourceUri,
-                    }}
-                    style={styles.batchThumb}
-                  />
-                  <View style={styles.batchBody}>
-                    <Text style={[styles.batchTitle, { color: colors.text }]} numberOfLines={1}>
-                      {buildItemDisplayTitle(qItem.draftFields, activeTemplate) ||
-                        qItem.fileName ||
-                        'Aguardando análise'}
-                    </Text>
-                    <Text style={[styles.metaNote, { color: colors.textMuted }]}>
-                      Status: {qItem.status}
-                      {qItem.extracted?.confiancaIa
-                        ? ` • IA ${Math.round(qItem.extracted.confiancaIa * 100)}%`
-                        : ''}
-                    </Text>
-                    {qItem.duplicateReport && qItem.duplicateReport.verdict !== 'not_found' ? (
-                      <Text style={[styles.metaNote, { color: colors.warning }]}>
-                        {qItem.duplicateReport.headline}
+              {batchItems.map((qItem) => {
+                const isEditing = editingBatchId === qItem.queueId;
+                return (
+                  <View
+                    key={qItem.queueId}
+                    style={[
+                      styles.batchCard,
+                      { backgroundColor: colors.surface, borderColor: colors.border },
+                    ]}
+                  >
+                    <Image
+                      source={{
+                        uri: qItem.mediaAsset?.thumbnailUri || qItem.sourceUri,
+                      }}
+                      style={styles.batchThumb}
+                    />
+                    <View style={styles.batchBody}>
+                      <Text style={[styles.batchTitle, { color: colors.text }]} numberOfLines={1}>
+                        {buildItemDisplayTitle(qItem.draftFields, activeTemplate) ||
+                          qItem.fileName ||
+                          'Aguardando análise'}
                       </Text>
-                    ) : null}
-                    {qItem.errorMessage ? (
-                      <Text style={[styles.metaNote, { color: colors.danger }]}>
-                        {qItem.errorMessage}
+                      <Text style={[styles.metaNote, { color: colors.textMuted }]}>
+                        Status: {qItem.status}
+                        {qItem.extracted?.confiancaIa
+                          ? ` • IA ${Math.round(qItem.extracted.confiancaIa * 100)}%`
+                          : ''}
                       </Text>
-                    ) : null}
+                      {qItem.duplicateReport && qItem.duplicateReport.verdict !== 'not_found' ? (
+                        <Text style={[styles.metaNote, { color: colors.warning }]}>
+                          {qItem.duplicateReport.headline}
+                        </Text>
+                      ) : null}
+                      {qItem.errorMessage ? (
+                        <Text style={[styles.metaNote, { color: colors.danger }]}>
+                          {qItem.errorMessage}
+                        </Text>
+                      ) : null}
 
-                    <View style={styles.actionRow}>
-                      <TouchableOpacity
-                        onPress={() =>
-                          batchQueue.updateDraftItem(qItem.queueId, {
-                            approved: !qItem.approved,
-                          })
-                        }
-                        style={[
-                          styles.smallBtn,
-                          {
-                            backgroundColor: qItem.approved
-                              ? colors.primarySoft
-                              : colors.surfaceElevated,
-                            borderColor: qItem.approved ? colors.primary : colors.border,
-                          },
-                        ]}
-                      >
-                        <Text
+                      <View style={styles.actionRow}>
+                        <TouchableOpacity
+                          onPress={() =>
+                            batchQueue.updateDraftItem(qItem.queueId, {
+                              approved: !qItem.approved,
+                            })
+                          }
                           style={[
-                            styles.smallBtnText,
-                            { color: qItem.approved ? colors.primary : colors.text },
+                            styles.smallBtn,
+                            {
+                              backgroundColor: qItem.approved
+                                ? colors.primarySoft
+                                : colors.surfaceElevated,
+                              borderColor: qItem.approved ? colors.primary : colors.border,
+                            },
                           ]}
                         >
-                          {qItem.approved ? '✓ Aprovado' : 'Aprovar'}
-                        </Text>
-                      </TouchableOpacity>
+                          <Text
+                            style={[
+                              styles.smallBtnText,
+                              { color: qItem.approved ? colors.primary : colors.text },
+                            ]}
+                          >
+                            {qItem.approved ? '✓ Aprovado' : 'Aprovar'}
+                          </Text>
+                        </TouchableOpacity>
 
-                      <TouchableOpacity
-                        onPress={() => batchQueue.toggleSkip(qItem.queueId)}
-                        style={[
-                          styles.smallBtn,
-                          { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
-                        ]}
-                      >
-                        <Text style={[styles.smallBtnText, { color: colors.textMuted }]}>
-                          {qItem.status === 'skipped' ? 'Reativar' : 'Pular'}
-                        </Text>
-                      </TouchableOpacity>
+                        <TouchableOpacity
+                          testID={`batch-edit-${qItem.queueId}`}
+                          onPress={() => {
+                            if (isEditing) {
+                              setEditingBatchId(null);
+                            } else {
+                              setEditingBatchId(qItem.queueId);
+                              setBatchEditFields({ ...qItem.draftFields });
+                              setBatchEditBarcode(qItem.draftBarcode || '');
+                              setBatchEditStatus(qItem.draftStatus || 'in_collection');
+                            }
+                          }}
+                          style={[
+                            styles.smallBtn,
+                            {
+                              backgroundColor: isEditing
+                                ? colors.primarySoft
+                                : colors.surfaceElevated,
+                              borderColor: isEditing ? colors.primary : colors.border,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.smallBtnText,
+                              { color: isEditing ? colors.primary : colors.text },
+                            ]}
+                          >
+                            {isEditing ? 'Fechar' : 'Editar'}
+                          </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          onPress={() => batchQueue.toggleSkip(qItem.queueId)}
+                          style={[
+                            styles.smallBtn,
+                            { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+                          ]}
+                        >
+                          <Text style={[styles.smallBtnText, { color: colors.textMuted }]}>
+                            {qItem.status === 'skipped' ? 'Reativar' : 'Pular'}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+
+                      {isEditing ? (
+                        <View
+                          style={[
+                            styles.inlineEditBox,
+                            {
+                              backgroundColor: colors.surfaceElevated,
+                              borderColor: colors.border,
+                            },
+                          ]}
+                        >
+                          {batchEditableFields.map((field) => {
+                            const val = batchEditFields[field.key];
+                            const strVal =
+                              val === undefined || val === null ? '' : String(val);
+                            return (
+                              <View key={field.key} style={styles.inlineFieldWrap}>
+                                <Text style={[styles.metaNote, { color: colors.textSecondary }]}>
+                                  {field.label}
+                                </Text>
+                                <TextInput
+                                  testID={`batch-field-${qItem.queueId}-${field.key}`}
+                                  value={strVal}
+                                  onChangeText={(txt) =>
+                                    setBatchEditFields((prev) => ({
+                                      ...prev,
+                                      [field.key]:
+                                        field.type === 'number'
+                                          ? txt === ''
+                                            ? undefined
+                                            : Number(txt.replace(',', '.')) || txt
+                                          : txt,
+                                    }))
+                                  }
+                                  keyboardType={
+                                    field.type === 'number' ? 'numeric' : 'default'
+                                  }
+                                  placeholder={field.placeholder || field.label}
+                                  placeholderTextColor={colors.textMuted}
+                                  style={[
+                                    styles.inlineInput,
+                                    {
+                                      backgroundColor: colors.surface,
+                                      borderColor: colors.border,
+                                      color: colors.text,
+                                    },
+                                  ]}
+                                />
+                              </View>
+                            );
+                          })}
+
+                          <View style={styles.inlineFieldWrap}>
+                            <Text style={[styles.metaNote, { color: colors.textSecondary }]}>
+                              Código de Barras (EAN/UPC)
+                            </Text>
+                            <TextInput
+                              value={batchEditBarcode}
+                              onChangeText={setBatchEditBarcode}
+                              placeholder="Opcional"
+                              placeholderTextColor={colors.textMuted}
+                              style={[
+                                styles.inlineInput,
+                                {
+                                  backgroundColor: colors.surface,
+                                  borderColor: colors.border,
+                                  color: colors.text,
+                                },
+                              ]}
+                            />
+                          </View>
+
+                          <View style={styles.actionRow}>
+                            {(
+                              [
+                                { id: 'in_collection', label: 'Na Coleção' },
+                                { id: 'wishlist', label: 'Wishlist' },
+                                { id: 'duplicate_trade', label: 'Repetida' },
+                              ] as const
+                            ).map((st) => {
+                              const activeSt = batchEditStatus === st.id;
+                              return (
+                                <TouchableOpacity
+                                  key={st.id}
+                                  onPress={() => setBatchEditStatus(st.id)}
+                                  style={[
+                                    styles.smallBtn,
+                                    {
+                                      backgroundColor: activeSt
+                                        ? colors.primarySoft
+                                        : colors.surface,
+                                      borderColor: activeSt ? colors.primary : colors.border,
+                                    },
+                                  ]}
+                                >
+                                  <Text
+                                    style={[
+                                      styles.smallBtnText,
+                                      { color: activeSt ? colors.primary : colors.textSecondary },
+                                    ]}
+                                  >
+                                    {st.label}
+                                  </Text>
+                                </TouchableOpacity>
+                              );
+                            })}
+                          </View>
+
+                          <TouchableOpacity
+                            testID={`batch-save-edit-${qItem.queueId}`}
+                            onPress={() => {
+                              batchQueue.updateDraftItem(
+                                qItem.queueId,
+                                {
+                                  customFields: batchEditFields,
+                                  codigoBarras: batchEditBarcode,
+                                  status: batchEditStatus,
+                                },
+                                activeTemplate,
+                                activeItems
+                              );
+                              setEditingBatchId(null);
+                            }}
+                            style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
+                          >
+                            <Text style={[styles.primaryBtnText, { color: colors.primaryText }]}>
+                              Aplicar Alterações
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+                      ) : null}
                     </View>
                   </View>
-                </View>
-              ))}
+                );
+              })}
             </View>
           ) : null}
         </View>
@@ -833,4 +1169,19 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
   },
   smallBtnText: { fontSize: 12, fontWeight: '700' },
+  inlineEditBox: {
+    marginTop: 8,
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 10,
+    gap: 8,
+  },
+  inlineFieldWrap: { gap: 4 },
+  inlineInput: {
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    fontSize: 13,
+  },
 });

@@ -3,9 +3,11 @@ import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   clearWebMediaMemoryCache,
+  hasLocalMedia,
   processAndStoreImage,
   readStoredMediaBase64,
   resolveMediaDisplayUri,
+  storeRestoredMediaBase64,
 } from '../src/services/media/ImageStorageService';
 import { resetAllTestMocks, setMockPlatform } from './setup';
 
@@ -37,4 +39,23 @@ test('armazena imagem na Web PWA e resolve dataURI exibível', async () => {
 
   const resolvedFull = await resolveMediaDisplayUri(processed.asset, false);
   assert.ok(resolvedFull.startsWith('data:image/jpeg;base64,'));
+});
+
+test('storeRestoredMediaBase64 e hasLocalMedia restauram mídia por SHA-256 em Android e Web', async () => {
+  setMockPlatform('android');
+  assert.equal(await hasLocalMedia('sha_restored_1'), false);
+  const restoredAndroid = await storeRestoredMediaBase64(
+    'sha_restored_1',
+    Buffer.from('fake-jpeg').toString('base64')
+  );
+  assert.equal(await hasLocalMedia('sha_restored_1', restoredAndroid), true);
+
+  setMockPlatform('web');
+  assert.equal(await hasLocalMedia('sha_restored_web'), false);
+  const restoredWeb = await storeRestoredMediaBase64(
+    'sha_restored_web',
+    Buffer.from('fake-web-jpeg').toString('base64')
+  );
+  assert.equal(await hasLocalMedia('sha_restored_web', restoredWeb), true);
+  assert.ok(restoredWeb.uri.startsWith('idb://full/'));
 });

@@ -14,10 +14,13 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useApp } from '../../context/AppContext';
+import { getGoogleRedirectUri } from '../../services/sync/GoogleAuthService';
 import { useTheme } from '../../theme';
 import { AiProviderId, DEFAULT_AI_PROVIDER_MODELS } from '../../types/ai';
 import { showAppAlert } from '../../utils/alert';
+import { base64ToUint8Array, uint8ArrayToBase64 } from '../../utils/binary';
 import {
+  downloadBinaryFileOnWeb,
   downloadTextFileOnWeb,
   triggerPwaInstallPrompt,
 } from '../../utils/desktopPwa';
@@ -35,14 +38,25 @@ export default function SettingsScreen() {
   const {
     aiConfig,
     updateAiConfig,
+    googleClientId,
+    setGoogleClientId,
     driveAccessToken,
     setDriveAccessToken,
+    connectGoogleDriveOAuth,
+    supabaseConfig,
+    updateSupabaseConfig,
     exportBackupJson,
     importBackupJson,
+    exportBackupZip,
+    importBackupZip,
     syncWithDrive,
+    syncWithSupabase,
   } = useApp();
 
-  const [syncing, setSyncing] = useState(false);
+  const [syncingDrive, setSyncingDrive] = useState(false);
+  const [connectingOAuth, setConnectingOAuth] = useState(false);
+  const [syncingSupabase, setSyncingSupabase] = useState(false);
+  const [processingZip, setProcessingZip] = useState(false);
 
   const handleExportJson = async () => {
     const json = await exportBackupJson();
@@ -51,7 +65,7 @@ export default function SettingsScreen() {
     if (Platform.OS === 'web') {
       const ok = downloadTextFileOnWeb(filename, json);
       showAppAlert(
-        ok ? 'Backup exportado!' : 'Erro ao exportar',
+        ok ? 'Backup JSON exportado!' : 'Erro ao exportar',
         ok ? `Arquivo ${filename} baixado no computador.` : 'Não foi possível gerar o download.'
       );
       return;
@@ -97,13 +111,110 @@ export default function SettingsScreen() {
     }
   };
 
+  const handleExportZip = async () => {
+    setProcessingZip(true);
+    try {
+      const result = await exportBackupZip();
+      const filename = `katalogo_backup_completo_${new Date().toISOString().slice(0, 10)}.zip`;
+
+      if (Platform.OS === 'web') {
+        const ok = downloadBinaryFileOnWeb(filename, result.bytes, 'application/zip');
+        showAppAlert(
+          ok ? 'Backup ZIP exportado!' : 'Erro ao exportar ZIP',
+          ok
+            ? `${filename} baixado com ${result.itemsCount} itens e ${result.photosIncluded} foto(s).`
+            : 'Não foi possível gerar o download do arquivo ZIP.'
+        );
+        return;
+      }
+
+      const base = FileSystem.cacheDirectory || FileSystem.documentDirectory || 'file:///tmp/';
+      const target = `${base}${filename}`;
+      await FileSystem.writeAsStringAsync(target, uint8ArrayToBase64(result.bytes), {
+        encoding: FileSystem.EncodingType?.Base64 || 'base64',
+      });
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(target, { mimeType: 'application/zip' });
+      } else {
+        showAppAlert(
+          'Backup ZIP salvo',
+          `Salvo em: ${target} (${result.itemsCount} itens, ${result.photosIncluded} foto(s)).`
+        );
+      }
+    } catch (err) {
+      showAppAlert(
+        'Erro ao gerar ZIP',
+        err instanceof Error ? err.message : 'Falha ao empacotar backup ZIP.'
+      );
+    } finally {
+      setProcessingZip(false);
+    }
+  };
+
+  const handleImportZip = async () => {
+    setProcessingZip(true);
+    try {
+      const picked = await DocumentPicker.getDocumentAsync({
+        type: ['application/zip', 'application/x-zip-compressed', 'application/octet-stream'],
+        copyToCacheDirectory: true,
+      });
+      if (picked.canceled || !picked.assets?.[0]?.uri) return;
+      const uri = picked.assets[0].uri;
+
+      let zipBytes: Uint8Array;
+      if (Platform.OS === 'web') {
+        const res = await fetch(uri);
+        const ab = await res.arrayBuffer();
+        zipBytes = new Uint8Array(ab);
+      } else {
+        const b64 = await FileSystem.readAsStringAsync(uri, {
+          encoding: FileSystem.EncodingType?.Base64 || 'base64',
+        });
+        zipBytes = base64ToUint8Array(b64);
+      }
+
+      const summary = await importBackupZip(zipBytes);
+      showAppAlert(
+        'Backup ZIP restaurado!',
+        `${summary.itemsCount} itens em ${summary.collectionsCount} coleção(ões), ${summary.photosRestored} foto(s) restaurada(s) (${summary.conflictsResolved} conflito(s) resolvido(s)).`
+      );
+    } catch (err) {
+      showAppAlert(
+        'Erro ao importar ZIP',
+        err instanceof Error ? err.message : 'Arquivo ZIP inválido.'
+      );
+    } finally {
+      setProcessingZip(false);
+    }
+  };
+
+  const handleGoogleOAuthConnect = async () => {
+    setConnectingOAuth(true);
+    try {
+      const res = await connectGoogleDriveOAuth();
+      showAppAlert(res.ok ? 'Google Drive Conectado' : 'Atenção OAuth', res.message);
+    } finally {
+      setConnectingOAuth(false);
+    }
+  };
+
   const handleDriveSync = async () => {
-    setSyncing(true);
+    setSyncingDrive(true);
     try {
       const res = await syncWithDrive();
       showAppAlert(res.ok ? 'Sync Google Drive' : 'Atenção', res.message);
     } finally {
-      setSyncing(false);
+      setSyncingDrive(false);
+    }
+  };
+
+  const handleSupabaseSync = async () => {
+    setSyncingSupabase(true);
+    try {
+      const res = await syncWithSupabase();
+      showAppAlert(res.ok ? 'Sync Supabase' : 'Atenção', res.message);
+    } finally {
+      setSyncingSupabase(false);
     }
   };
 
@@ -274,7 +385,7 @@ export default function SettingsScreen() {
             </View>
           </View>
 
-          {/* Backup & Sincronização Google Drive */}
+          {/* Backup Offline (.zip completo com fotos + .json leve) */}
           <View
             style={[
               styles.box,
@@ -282,16 +393,49 @@ export default function SettingsScreen() {
             ]}
           >
             <Text style={[styles.boxTitle, { color: colors.text }]}>
-              Backup Offline & Google Drive (SmartMergeEngine)
+              Backup Offline (.zip com Fotos & .json)
+            </Text>
+            <Text style={[styles.metaNote, { color: colors.textMuted }]}>
+              O backup .zip empacota metadados e todas as fotos SHA-256 para migrar entre celular e
+              PC sem internet. A importação mescla via SmartMergeEngine sem perder itens locais.
             </Text>
 
             <View style={styles.actionRow}>
               <TouchableOpacity
-                onPress={handleExportJson}
+                testID="export-zip-btn"
+                disabled={processingZip}
+                onPress={handleExportZip}
                 style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
               >
                 <Text style={[styles.primaryBtnText, { color: colors.primaryText }]}>
-                  Exportar Backup .json
+                  {processingZip ? 'Empacotando...' : 'Exportar Backup .zip (com Fotos)'}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                testID="import-zip-btn"
+                disabled={processingZip}
+                onPress={handleImportZip}
+                style={[
+                  styles.secondaryBtn,
+                  { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+                ]}
+              >
+                <Text style={[styles.secondaryBtnText, { color: colors.text }]}>
+                  Importar & Restaurar .zip
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.actionRow}>
+              <TouchableOpacity
+                onPress={handleExportJson}
+                style={[
+                  styles.secondaryBtn,
+                  { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+                ]}
+              >
+                <Text style={[styles.secondaryBtnText, { color: colors.text }]}>
+                  Exportar somente .json
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity
@@ -306,15 +450,80 @@ export default function SettingsScreen() {
                 </Text>
               </TouchableOpacity>
             </View>
+          </View>
+
+          {/* Google Drive OAuth ao vivo + Sync de Fotos */}
+          <View
+            style={[
+              styles.box,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+          >
+            <Text style={[styles.boxTitle, { color: colors.text }]}>
+              Google Drive OAuth & Sync Incremental de Fotos
+            </Text>
+            <Text style={[styles.metaNote, { color: colors.textMuted }]}>
+              Redirect URI OAuth: {getGoogleRedirectUri()}
+            </Text>
 
             <Text style={[styles.label, { color: colors.textSecondary }]}>
-              Token OAuth Google Drive (Pasta Katalogo_Backup)
+              Google OAuth Client ID (ou EXPO_PUBLIC_GOOGLE_CLIENT_ID)
+            </Text>
+            <TextInput
+              testID="google-client-id-input"
+              value={googleClientId}
+              onChangeText={setGoogleClientId}
+              placeholder="xxxxxxxx.apps.googleusercontent.com"
+              placeholderTextColor={colors.textMuted}
+              style={[
+                styles.input,
+                {
+                  backgroundColor: colors.surfaceElevated,
+                  borderColor: colors.border,
+                  color: colors.text,
+                },
+              ]}
+            />
+
+            <View style={styles.actionRow}>
+              <TouchableOpacity
+                testID="google-oauth-connect-btn"
+                disabled={connectingOAuth}
+                onPress={handleGoogleOAuthConnect}
+                style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
+              >
+                <Text style={[styles.primaryBtnText, { color: colors.primaryText }]}>
+                  {connectingOAuth
+                    ? 'Conectando...'
+                    : driveAccessToken
+                    ? 'Reconectar Google (OAuth)'
+                    : 'Conectar com Google (OAuth)'}
+                </Text>
+              </TouchableOpacity>
+
+              {driveAccessToken ? (
+                <TouchableOpacity
+                  onPress={() => setDriveAccessToken('')}
+                  style={[
+                    styles.secondaryBtn,
+                    { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+                  ]}
+                >
+                  <Text style={[styles.secondaryBtnText, { color: colors.danger }]}>
+                    Desconectar
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+
+            <Text style={[styles.label, { color: colors.textSecondary }]}>
+              Token OAuth Ativo (preenchido pelo login acima ou colado manualmente)
             </Text>
             <TextInput
               value={driveAccessToken}
               onChangeText={setDriveAccessToken}
               secureTextEntry
-              placeholder="Token OAuth Drive (opcional)"
+              placeholder="Bearer Token Google Drive (opcional)"
               placeholderTextColor={colors.textMuted}
               style={[
                 styles.input,
@@ -326,7 +535,8 @@ export default function SettingsScreen() {
               ]}
             />
             <TouchableOpacity
-              disabled={syncing}
+              testID="drive-sync-btn"
+              disabled={syncingDrive}
               onPress={handleDriveSync}
               style={[
                 styles.secondaryBtn,
@@ -334,7 +544,112 @@ export default function SettingsScreen() {
               ]}
             >
               <Text style={[styles.secondaryBtnText, { color: colors.text }]}>
-                {syncing ? 'Sincronizando...' : 'Sincronizar Metadados & Manifesto SHA-256'}
+                {syncingDrive
+                  ? 'Sincronizando Drive...'
+                  : 'Sincronizar Metadados & Fotos no Drive'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Sincronização Opcional em Nuvem via Supabase */}
+          <View
+            style={[
+              styles.box,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+          >
+            <Text style={[styles.boxTitle, { color: colors.text }]}>
+              Sincronização Supabase (Opcional)
+            </Text>
+            <Text style={[styles.metaNote, { color: colors.textMuted }]}>
+              Sincroniza catálogo JSONB + bucket de fotos SHA-256 (veja docs/SUPABASE_SETUP.sql).
+            </Text>
+
+            <Text style={[styles.label, { color: colors.textSecondary }]}>URL do Projeto Supabase</Text>
+            <TextInput
+              testID="supabase-url-input"
+              value={supabaseConfig.url}
+              onChangeText={(txt) => updateSupabaseConfig({ url: txt })}
+              placeholder="https://seu-projeto.supabase.co"
+              placeholderTextColor={colors.textMuted}
+              style={[
+                styles.input,
+                {
+                  backgroundColor: colors.surfaceElevated,
+                  borderColor: colors.border,
+                  color: colors.text,
+                },
+              ]}
+            />
+
+            <Text style={[styles.label, { color: colors.textSecondary }]}>
+              Supabase Anon Key (SecureStore)
+            </Text>
+            <TextInput
+              testID="supabase-anon-key-input"
+              value={supabaseConfig.anonKey}
+              onChangeText={(txt) => updateSupabaseConfig({ anonKey: txt })}
+              secureTextEntry
+              placeholder="eyJhbGciOi..."
+              placeholderTextColor={colors.textMuted}
+              style={[
+                styles.input,
+                {
+                  backgroundColor: colors.surfaceElevated,
+                  borderColor: colors.border,
+                  color: colors.text,
+                },
+              ]}
+            />
+
+            <View style={styles.actionRow}>
+              <View style={styles.halfCol}>
+                <Text style={[styles.label, { color: colors.textSecondary }]}>Chave de Sync</Text>
+                <TextInput
+                  value={supabaseConfig.syncKey}
+                  onChangeText={(txt) => updateSupabaseConfig({ syncKey: txt })}
+                  placeholder="default_collector"
+                  placeholderTextColor={colors.textMuted}
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: colors.surfaceElevated,
+                      borderColor: colors.border,
+                      color: colors.text,
+                    },
+                  ]}
+                />
+              </View>
+              <View style={styles.halfCol}>
+                <Text style={[styles.label, { color: colors.textSecondary }]}>Bucket de Fotos</Text>
+                <TextInput
+                  value={supabaseConfig.bucketName}
+                  onChangeText={(txt) => updateSupabaseConfig({ bucketName: txt })}
+                  placeholder="katalogo-photos"
+                  placeholderTextColor={colors.textMuted}
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: colors.surfaceElevated,
+                      borderColor: colors.border,
+                      color: colors.text,
+                    },
+                  ]}
+                />
+              </View>
+            </View>
+
+            <TouchableOpacity
+              testID="supabase-sync-btn"
+              disabled={syncingSupabase}
+              onPress={handleSupabaseSync}
+              style={[
+                styles.secondaryBtn,
+                { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+              ]}
+            >
+              <Text style={[styles.secondaryBtnText, { color: colors.text }]}>
+                {syncingSupabase ? 'Sincronizando Supabase...' : 'Sincronizar com Supabase'}
               </Text>
             </TouchableOpacity>
           </View>
@@ -381,6 +696,7 @@ const styles = StyleSheet.create({
   metaNote: { fontSize: 12, lineHeight: 17 },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   flex1: { flex: 1, gap: 2 },
+  halfCol: { flex: 1, minWidth: 160, gap: 4 },
   chipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   chip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
   chipText: { fontSize: 12, fontWeight: '700' },

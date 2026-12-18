@@ -16,8 +16,22 @@ import {
 } from '../data/presets/collectionPresets';
 import { offlineRepository } from '../repositories/OfflineCollectionRepository';
 import { BatchImportQueue } from '../services/ai/BatchImportQueue';
+import {
+  readStoredMediaBase64,
+  storeRestoredMediaBase64,
+} from '../services/media/ImageStorageService';
+import {
+  exportFullZipBackup,
+  importFullZipBackup,
+} from '../services/sync/BackupArchiveService';
+import { authenticateWithGoogleDrive } from '../services/sync/GoogleAuthService';
 import { GoogleDriveSyncService } from '../services/sync/GoogleDriveSyncService';
 import { SmartMergeEngine } from '../services/sync/SmartMergeEngine';
+import {
+  DEFAULT_SUPABASE_SYNC_CONFIG,
+  SupabaseSyncConfig,
+  SupabaseSyncService,
+} from '../services/sync/SupabaseSyncService';
 import { KatalogoBackupPayload } from '../services/sync/types';
 import { AiProviderConfig, BatchQueueItem, BatchQueueProgress } from '../types/ai';
 import {
@@ -25,12 +39,16 @@ import {
   Collection,
   CollectionStats,
   CollectionTemplate,
+  ItemMediaAsset,
 } from '../types/collection';
 import { buildItemDisplayTitle, buildItemSearchTokens } from '../utils/normalization';
 
 const AI_CONFIG_KEY = '@katalogo:ai_config_v1';
+const GOOGLE_CLIENT_ID_KEY = '@katalogo:google_client_id_v1';
+const SUPABASE_CONFIG_KEY = '@katalogo:supabase_config_v1';
 const SECURE_API_KEY = 'katalogo_ai_api_key_v1';
 const SECURE_DRIVE_TOKEN = 'katalogo_drive_token_v1';
+const SECURE_SUPABASE_ANON_KEY = 'katalogo_supabase_anon_key_v1';
 
 const DEFAULT_AI_CONFIG: AiProviderConfig = {
   provider: 'gemini',
@@ -84,7 +102,9 @@ export interface AppContextValue {
   allItems: CatalogItem[];
   activeStats: CollectionStats;
   aiConfig: AiProviderConfig;
+  googleClientId: string;
   driveAccessToken: string;
+  supabaseConfig: SupabaseSyncConfig;
   batchQueue: BatchImportQueue;
   batchItems: BatchQueueItem[];
   batchProgress: BatchQueueProgress;
@@ -96,18 +116,36 @@ export interface AppContextValue {
     templateId: string;
     customTemplate?: CollectionTemplate;
   }) => Promise<Collection>;
+  updateCollection: (collection: Collection) => Promise<Collection>;
+  deleteCollection: (collectionId: string) => Promise<void>;
+  updateCustomTemplate: (template: CollectionTemplate) => Promise<CollectionTemplate>;
   upsertItem: (item: CatalogItem) => Promise<CatalogItem>;
   bulkSaveItems: (items: CatalogItem[]) => Promise<CatalogItem[]>;
   deleteItem: (itemId: string) => Promise<void>;
   updateAiConfig: (patch: Partial<AiProviderConfig>) => Promise<void>;
+  setGoogleClientId: (clientId: string) => Promise<void>;
   setDriveAccessToken: (token: string) => Promise<void>;
+  connectGoogleDriveOAuth: () => Promise<{ ok: boolean; message: string }>;
+  updateSupabaseConfig: (patch: Partial<SupabaseSyncConfig>) => Promise<void>;
   exportBackupJson: () => Promise<string>;
   importBackupJson: (jsonText: string) => Promise<{
     itemsCount: number;
     collectionsCount: number;
     conflictsResolved: number;
   }>;
+  exportBackupZip: () => Promise<{
+    bytes: Uint8Array;
+    photosIncluded: number;
+    itemsCount: number;
+  }>;
+  importBackupZip: (zipBytes: Uint8Array) => Promise<{
+    itemsCount: number;
+    collectionsCount: number;
+    conflictsResolved: number;
+    photosRestored: number;
+  }>;
   syncWithDrive: () => Promise<{ ok: boolean; message: string }>;
+  syncWithSupabase: () => Promise<{ ok: boolean; message: string }>;
   seedDemoBeverageCans: () => Promise<number>;
 }
 
@@ -120,7 +158,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [activeCollectionId, setActiveCollectionIdState] = useState<string>('');
   const [allItems, setAllItems] = useState<CatalogItem[]>([]);
   const [aiConfig, setAiConfig] = useState<AiProviderConfig>(DEFAULT_AI_CONFIG);
+  const [googleClientId, setGoogleClientIdState] = useState<string>(
+    process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID || ''
+  );
   const [driveAccessToken, setDriveAccessTokenState] = useState<string>('');
+  const [supabaseConfig, setSupabaseConfig] = useState<SupabaseSyncConfig>(
+    DEFAULT_SUPABASE_SYNC_CONFIG
+  );
 
   const batchQueueRef = useRef<BatchImportQueue>(new BatchImportQueue());
   const [batchItems, setBatchItems] = useState<BatchQueueItem[]>([]);
@@ -154,10 +198,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     (async () => {
       await refreshState();
       try {
-        const [rawAi, storedApiKey, storedDriveToken] = await Promise.all([
+        const [
+          rawAi,
+          storedApiKey,
+          storedDriveToken,
+          storedGoogleClientId,
+          rawSupa,
+          storedSupaKey,
+        ] = await Promise.all([
           AsyncStorage.getItem(AI_CONFIG_KEY),
           readSecret(SECURE_API_KEY),
           readSecret(SECURE_DRIVE_TOKEN),
+          AsyncStorage.getItem(GOOGLE_CLIENT_ID_KEY),
+          AsyncStorage.getItem(SUPABASE_CONFIG_KEY),
+          readSecret(SECURE_SUPABASE_ANON_KEY),
         ]);
         if (mounted) {
           if (rawAi) {
@@ -170,8 +224,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           } else if (storedApiKey) {
             setAiConfig((prev) => ({ ...prev, apiKey: storedApiKey }));
           }
+          if (storedGoogleClientId) {
+            setGoogleClientIdState(storedGoogleClientId);
+          }
           if (storedDriveToken) {
             setDriveAccessTokenState(storedDriveToken);
+          }
+          if (rawSupa || storedSupaKey) {
+            const parsedSupa = rawSupa
+              ? (JSON.parse(rawSupa) as Partial<SupabaseSyncConfig>)
+              : {};
+            setSupabaseConfig((prev) => ({
+              ...prev,
+              ...parsedSupa,
+              anonKey: storedSupaKey || parsedSupa.anonKey || prev.anonKey,
+            }));
           }
         }
       } catch {}
@@ -318,6 +385,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [customTemplates, refreshState]
   );
 
+  const updateCollection = useCallback(
+    async (collection: Collection) => {
+      const updated = await offlineRepository.saveCollection({
+        ...collection,
+        updatedAt: new Date().toISOString(),
+      });
+      await refreshState();
+      return updated;
+    },
+    [refreshState]
+  );
+
+  const deleteCollection = useCallback(
+    async (collectionId: string) => {
+      await offlineRepository.deleteCollection(collectionId);
+      await refreshState();
+    },
+    [refreshState]
+  );
+
+  const updateCustomTemplate = useCallback(
+    async (template: CollectionTemplate) => {
+      const saved = await offlineRepository.saveCustomTemplate(template);
+      await refreshState();
+      return saved;
+    },
+    [refreshState]
+  );
+
   const upsertItem = useCallback(
     async (item: CatalogItem) => {
       const saved = await offlineRepository.upsertItem(item);
@@ -356,9 +452,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const setGoogleClientId = useCallback(async (clientId: string) => {
+    setGoogleClientIdState(clientId);
+    try {
+      await AsyncStorage.setItem(GOOGLE_CLIENT_ID_KEY, clientId);
+    } catch {}
+  }, []);
+
   const setDriveAccessToken = useCallback(async (token: string) => {
     setDriveAccessTokenState(token);
     await writeSecret(SECURE_DRIVE_TOKEN, token);
+  }, []);
+
+  const connectGoogleDriveOAuth = useCallback(async () => {
+    const authRes = await authenticateWithGoogleDrive(googleClientId);
+    if (authRes.ok && authRes.accessToken) {
+      await setDriveAccessToken(authRes.accessToken);
+    }
+    return { ok: authRes.ok, message: authRes.message };
+  }, [googleClientId, setDriveAccessToken]);
+
+  const updateSupabaseConfig = useCallback(async (patch: Partial<SupabaseSyncConfig>) => {
+    setSupabaseConfig((prev) => {
+      const next = { ...prev, ...patch };
+      const { anonKey: secret, ...publicCfg } = next;
+      AsyncStorage.setItem(SUPABASE_CONFIG_KEY, JSON.stringify(publicCfg)).catch(() => {});
+      if (patch.anonKey !== undefined) {
+        writeSecret(SECURE_SUPABASE_ANON_KEY, secret || '').catch(() => {});
+      }
+      return next;
+    });
   }, []);
 
   const exportBackupJson = useCallback(async () => {
@@ -403,6 +526,46 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [collections, customTemplates, allItems, refreshState]
   );
 
+  const exportBackupZip = useCallback(async () => {
+    const tombstones = await offlineRepository.getTombstones();
+    const payload = GoogleDriveSyncService.buildBackupPayload({
+      collections,
+      customTemplates,
+      items: allItems,
+      tombstones,
+      deviceLabel: Platform.OS,
+    });
+    return exportFullZipBackup(payload);
+  }, [collections, customTemplates, allItems]);
+
+  const importBackupZip = useCallback(
+    async (zipBytes: Uint8Array) => {
+      const tombstones = await offlineRepository.getTombstones();
+      const localPayload = GoogleDriveSyncService.buildBackupPayload({
+        collections,
+        customTemplates,
+        items: allItems,
+        tombstones,
+        deviceLabel: Platform.OS,
+      });
+      const res = await importFullZipBackup(zipBytes, localPayload);
+      await offlineRepository.applyMergedSnapshot({
+        collections: res.merged.collections,
+        customTemplates: res.merged.customTemplates,
+        items: res.merged.items,
+        tombstones: res.merged.tombstones,
+      });
+      await refreshState();
+      return {
+        itemsCount: res.itemsCount,
+        collectionsCount: res.collectionsCount,
+        conflictsResolved: res.conflictsResolved,
+        photosRestored: res.photosRestored,
+      };
+    },
+    [collections, customTemplates, allItems, refreshState]
+  );
+
   const syncWithDrive = useCallback(async () => {
     try {
       const tombstones = await offlineRepository.getTombstones();
@@ -413,10 +576,47 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         tombstones,
         deviceLabel: Platform.OS,
       });
+
+      const localAssetsByHash = new Map<string, ItemMediaAsset>();
+      for (const item of allItems) {
+        for (const asset of item.media || []) {
+          if (asset.sha256 && !localAssetsByHash.has(asset.sha256)) {
+            localAssetsByHash.set(asset.sha256, asset);
+          }
+        }
+      }
+
       const res = await GoogleDriveSyncService.syncWithGoogleDrive(
         driveAccessToken,
-        localPayload
+        localPayload,
+        {
+          uploadPhotoFn: async (sha256, photosFolderId) => {
+            const localAsset = localAssetsByHash.get(sha256);
+            if (!localAsset) return null;
+            const b64 = await readStoredMediaBase64(localAsset);
+            if (!b64) return null;
+            return GoogleDriveSyncService.uploadPhotoBase64(
+              driveAccessToken,
+              photosFolderId,
+              sha256,
+              b64,
+              localAsset.mimeType || 'image/jpeg'
+            );
+          },
+          downloadPhotoFn: async (entry) => {
+            if (!entry.driveFileId) return null;
+            const b64 = await GoogleDriveSyncService.downloadPhotoBase64(
+              driveAccessToken,
+              entry.driveFileId
+            );
+            return storeRestoredMediaBase64(entry.sha256, b64, {
+              mimeType: entry.mimeType || 'image/jpeg',
+              driveFileId: entry.driveFileId,
+            });
+          },
+        }
       );
+
       if (res.ok && res.mergeResult?.hasLocalChangesToApply) {
         await offlineRepository.applyMergedSnapshot({
           collections: res.mergeResult.merged.collections,
@@ -434,6 +634,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       };
     }
   }, [collections, customTemplates, allItems, driveAccessToken, refreshState]);
+
+  const syncWithSupabase = useCallback(async () => {
+    try {
+      const tombstones = await offlineRepository.getTombstones();
+      const localPayload = GoogleDriveSyncService.buildBackupPayload({
+        collections,
+        customTemplates,
+        items: allItems,
+        tombstones,
+        deviceLabel: Platform.OS,
+      });
+      const res = await SupabaseSyncService.syncWithSupabase(supabaseConfig, localPayload);
+      if (res.ok && res.mergeResult?.hasLocalChangesToApply) {
+        await offlineRepository.applyMergedSnapshot({
+          collections: res.mergeResult.merged.collections,
+          customTemplates: res.mergeResult.merged.customTemplates,
+          items: res.mergeResult.merged.items,
+          tombstones: res.mergeResult.merged.tombstones,
+        });
+        await refreshState();
+      }
+      return { ok: res.ok, message: res.message };
+    } catch (err) {
+      return {
+        ok: false,
+        message: err instanceof Error ? err.message : 'Erro ao sincronizar com Supabase.',
+      };
+    }
+  }, [collections, customTemplates, allItems, supabaseConfig, refreshState]);
 
   const seedDemoBeverageCans = useCallback(async () => {
     const now = new Date().toISOString();
@@ -533,21 +762,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       allItems,
       activeStats,
       aiConfig,
+      googleClientId,
       driveAccessToken,
+      supabaseConfig,
       batchQueue: batchQueueRef.current,
       batchItems,
       batchProgress,
       refreshState,
       setActiveCollection,
       createCollection,
+      updateCollection,
+      deleteCollection,
+      updateCustomTemplate,
       upsertItem,
       bulkSaveItems,
       deleteItem,
       updateAiConfig,
+      setGoogleClientId,
       setDriveAccessToken,
+      connectGoogleDriveOAuth,
+      updateSupabaseConfig,
       exportBackupJson,
       importBackupJson,
+      exportBackupZip,
+      importBackupZip,
       syncWithDrive,
+      syncWithSupabase,
       seedDemoBeverageCans,
     }),
     [
@@ -561,20 +801,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       allItems,
       activeStats,
       aiConfig,
+      googleClientId,
       driveAccessToken,
+      supabaseConfig,
       batchItems,
       batchProgress,
       refreshState,
       setActiveCollection,
       createCollection,
+      updateCollection,
+      deleteCollection,
+      updateCustomTemplate,
       upsertItem,
       bulkSaveItems,
       deleteItem,
       updateAiConfig,
+      setGoogleClientId,
       setDriveAccessToken,
+      connectGoogleDriveOAuth,
+      updateSupabaseConfig,
       exportBackupJson,
       importBackupJson,
+      exportBackupZip,
+      importBackupZip,
       syncWithDrive,
+      syncWithSupabase,
       seedDemoBeverageCans,
     ]
   );

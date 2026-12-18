@@ -1,11 +1,12 @@
 {
-  "version": "0.1.0",
-  "versionCode": 1,
-  "releasedAt": "2026-12-13T00:00:00.000Z",
+  "version": "0.2.0",
+  "versionCode": 2,
+  "releasedAt": "2026-12-18T00:00:00.000Z",
   "highlights": [
-    "Fundação Offline-First Multi-Coleção com Preset nativo para Latinhas & Bebidas",
-    "Motor de IA Vision multimodal (Gemini Flash, OpenRouter, Groq, Ollama, Offline) + Fila em Lote",
-    "Modo Consulta Relâmpago 'Já Tenho?' com detector anti-duplicata e leitor de código de barras",
-    "Sincronização SmartMergeEngine + manifesto SHA-256 de imagens + PWA Desktop"
+    "Google Drive OAuth ao vivo (expo-auth-session) + upload e download incremental real de fotos SHA-256",
+    "Backup completo offline em .zip (JSON + imagens) com empacotador puro Hermes-safe e restauração SmartMergeEngine",
+    "Sincronização opcional em nuvem via Supabase (Postgres JSONB + Storage Bucket de fotos)",
+    "Edição inline na fila de lote, atalho 1-toque no Modo Mercado, galeria de fotos no detalhe e gestão completa de coleções/templates",
+    "Ícones definitivos Katalogo (1024px/512px/192px) e perfil Android APK via eas.json"
   ]
 }

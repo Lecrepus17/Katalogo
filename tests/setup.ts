@@ -223,6 +223,39 @@ Module.prototype.require = function (id: string) {
     };
   }
 
+  if (id === 'expo-web-browser') {
+    return {
+      maybeCompleteAuthSession: () => ({ type: 'failed' }),
+    };
+  }
+
+  if (id === 'expo-auth-session') {
+    class MockAuthRequest {
+      clientId: string;
+      codeVerifier = 'mock_verifier';
+      constructor(cfg: { clientId: string }) {
+        this.clientId = cfg.clientId;
+      }
+      async promptAsync() {
+        return {
+          type: 'success',
+          authentication: { accessToken: 'mock_google_oauth_token_123', expiresIn: 3600 },
+          params: { access_token: 'mock_google_oauth_token_123' },
+        };
+      }
+    }
+    return {
+      AuthRequest: MockAuthRequest,
+      ResponseType: { Token: 'token', Code: 'code' },
+      makeRedirectUri: ({ scheme, path: p }: { scheme?: string; path?: string } = {}) =>
+        `${scheme || 'com.katalogo.app'}://${p || 'oauthredirect'}`,
+      exchangeCodeAsync: async () => ({
+        accessToken: 'mock_google_pkce_token_456',
+        expiresIn: 3600,
+      }),
+    };
+  }
+
   if (id === 'react-native-view-shot') {
     const captureRef = async () => 'file:///mock-cache/card.png';
     return { __esModule: true, default: { captureRef }, captureRef };
@@ -254,6 +287,10 @@ Module.prototype.require = function (id: string) {
     const IconStub = (props: any) =>
       React.createElement('span', { 'data-icon': props.name }, props.children);
     return { Ionicons: IconStub };
+  }
+
+  if (/\.(png|jpe?g|webp|gif)$/i.test(id)) {
+    return { uri: id };
   }
 
   // eslint-disable-next-line prefer-rest-params
