@@ -12,6 +12,12 @@ Registro das alterações prontas para commit no padrão **Conventional Commits*
 
 ## 📜 Histórico de Commits Recentes
 
+### ✅ Preparação da Release v0.3.0 (versionCode 3):
+```bash
+git add package.json app.json version.json docs/RELEASE_NOTES.md docs/HISTORICO_RELEASES.md docs/ATUALIZACOES_PENDENTES.md docs/COMMITS_PENDENTES.md
+git commit -m "chore(release): prepara versao v0.3.0 (versionCode 3)"
+git tag v0.3.0
+```
 ### ✅ 7. Automação de Release, Build/Upload de APK e Deploy Web/PWA (Padrão OrdoCompanion):
 - **Título**: `feat(release,android,pwa): replica esteira automatica de release, APK GitHub e deploy Web do OrdoCompanion`
 - **Descrição**:
