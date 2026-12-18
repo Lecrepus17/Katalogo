@@ -1,0 +1,45 @@
+import { defineThemePreset } from '../createThemePreset';
+
+export const berryVelvetPreset = defineThemePreset({
+  id: 'berry_velvet',
+  name: 'Veludo Ametista',
+  shortLabel: 'Ametista',
+  description: 'Estética editorial em roxo ametista e framboesa com cantos suaves.',
+  icon: 'diamond-outline',
+  tokens: {
+    cardRadius: 18,
+    boxRadius: 18,
+    buttonRadius: 14,
+    chipRadius: 999,
+    inputRadius: 12,
+    borderWidth: 1,
+  },
+  modes: {
+    dark: {
+      background: '#110B18',
+      surface: '#1B1226',
+      surfaceElevated: '#261A36',
+      surfaceMuted: '#150E1E',
+      border: '#3E2B57',
+      text: '#FAF5FF',
+      textSecondary: '#DFCEF2',
+      textMuted: '#A78EC4',
+      primary: '#C084FC',
+      primaryText: '#19092B',
+      accent: '#FB7185',
+    },
+    light: {
+      background: '#FAF5FF',
+      surface: '#FFFFFF',
+      surfaceElevated: '#F3E8FF',
+      surfaceMuted: '#E9D5FF',
+      border: '#DDD6FE',
+      text: '#23103A',
+      textSecondary: '#4B2E6E',
+      textMuted: '#785B9B',
+      primary: '#7E22CE',
+      primaryText: '#FFFFFF',
+      accent: '#E11D48',
+    },
+  },
+});

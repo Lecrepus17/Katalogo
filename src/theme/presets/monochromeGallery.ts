@@ -1,0 +1,45 @@
+import { defineThemePreset } from '../createThemePreset';
+
+export const monochromeGalleryPreset = defineThemePreset({
+  id: 'monochrome_gallery',
+  name: 'Galeria Minimal',
+  shortLabel: 'Minimal',
+  description: 'Neutro monocromático para foco absoluto nas cores originais das fotos.',
+  icon: 'contrast-outline',
+  tokens: {
+    cardRadius: 8,
+    boxRadius: 10,
+    buttonRadius: 6,
+    chipRadius: 6,
+    inputRadius: 6,
+    borderWidth: 1,
+  },
+  modes: {
+    dark: {
+      background: '#09090B',
+      surface: '#121215',
+      surfaceElevated: '#1C1C21',
+      surfaceMuted: '#0E0E11',
+      border: '#2E2E36',
+      text: '#FAFAFA',
+      textSecondary: '#D4D4D8',
+      textMuted: '#A1A1AA',
+      primary: '#FAFAFA',
+      primaryText: '#09090B',
+      accent: '#A1A1AA',
+    },
+    light: {
+      background: '#F7F7F8',
+      surface: '#FFFFFF',
+      surfaceElevated: '#EFEFF1',
+      surfaceMuted: '#E4E4E7',
+      border: '#D4D4D8',
+      text: '#09090B',
+      textSecondary: '#3F3F46',
+      textMuted: '#71717A',
+      primary: '#18181B',
+      primaryText: '#FFFFFF',
+      accent: '#52525B',
+    },
+  },
+});

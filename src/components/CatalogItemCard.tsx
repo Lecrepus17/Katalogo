@@ -26,7 +26,7 @@ export function CatalogItemCard({
   compact = false,
   testID,
 }: CatalogItemCardProps) {
-  const { colors } = useTheme();
+  const { colors, tokens } = useTheme();
   const [thumbUri, setThumbUri] = useState<string>(item.media[0]?.thumbnailUri || item.media[0]?.uri || '');
 
   useEffect(() => {
@@ -80,6 +80,8 @@ export function CatalogItemCard({
         {
           backgroundColor: colors.surface,
           borderColor: colors.border,
+          borderRadius: tokens.cardRadius,
+          borderWidth: tokens.borderWidth,
         },
       ]}
     >

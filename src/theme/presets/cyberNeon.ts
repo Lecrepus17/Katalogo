@@ -1,0 +1,45 @@
+import { defineThemePreset } from '../createThemePreset';
+
+export const cyberNeonPreset = defineThemePreset({
+  id: 'cyber_neon',
+  name: 'Neon Arcade',
+  shortLabel: 'Neon',
+  description: 'Inspirado na identidade neon do Katalogo com ciano elétrico e magenta.',
+  icon: 'flash-outline',
+  tokens: {
+    cardRadius: 12,
+    boxRadius: 12,
+    buttonRadius: 8,
+    chipRadius: 10,
+    inputRadius: 8,
+    borderWidth: 1.5,
+  },
+  modes: {
+    dark: {
+      background: '#070814',
+      surface: '#101326',
+      surfaceElevated: '#181D38',
+      surfaceMuted: '#0B0E1E',
+      border: '#2B3463',
+      text: '#F8FAFC',
+      textSecondary: '#CBD5E1',
+      textMuted: '#94A3B8',
+      primary: '#22D3EE',
+      primaryText: '#041920',
+      accent: '#F472B6',
+    },
+    light: {
+      background: '#F2F6FF',
+      surface: '#FFFFFF',
+      surfaceElevated: '#E8EEFF',
+      surfaceMuted: '#DCE4FF',
+      border: '#C7D2FE',
+      text: '#0F172A',
+      textSecondary: '#334155',
+      textMuted: '#5B6785',
+      primary: '#0E7490',
+      primaryText: '#FFFFFF',
+      accent: '#DB2777',
+    },
+  },
+});

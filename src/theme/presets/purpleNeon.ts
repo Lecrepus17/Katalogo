@@ -1,0 +1,45 @@
+import { defineThemePreset } from '../createThemePreset';
+
+export const purpleNeonPreset = defineThemePreset({
+  id: 'purple_neon',
+  name: 'Roxo Neon',
+  shortLabel: 'Roxo Neon',
+  description: 'Roxo neon elétrico sobre fundo escuro profundo com brilho ultravioleta.',
+  icon: 'sparkles-outline',
+  tokens: {
+    cardRadius: 12,
+    boxRadius: 12,
+    buttonRadius: 8,
+    chipRadius: 10,
+    inputRadius: 8,
+    borderWidth: 1.5,
+  },
+  modes: {
+    dark: {
+      background: '#07040F',
+      surface: '#110A21',
+      surfaceElevated: '#1B1035',
+      surfaceMuted: '#0C0718',
+      border: '#43247A',
+      text: '#FBF7FF',
+      textSecondary: '#E4D4FF',
+      textMuted: '#A98FD9',
+      primary: '#B967FF',
+      primaryText: '#120424',
+      accent: '#E879F9',
+    },
+    light: {
+      background: '#F6F0FF',
+      surface: '#FFFFFF',
+      surfaceElevated: '#EDE2FF',
+      surfaceMuted: '#E2D1FF',
+      border: '#C4A5FF',
+      text: '#17082E',
+      textSecondary: '#3B1E66',
+      textMuted: '#6E4E9E',
+      primary: '#7C3AED',
+      primaryText: '#FFFFFF',
+      accent: '#C026D3',
+    },
+  },
+});

@@ -1,0 +1,45 @@
+import { defineThemePreset } from '../createThemePreset';
+
+export const sunsetAmberPreset = defineThemePreset({
+  id: 'sunset_amber',
+  name: 'Âmbar Retrô',
+  shortLabel: 'Retrô',
+  description: 'Tons quentes de coleção clássica com laranja âmbar e crema aconchegante.',
+  icon: 'flame-outline',
+  tokens: {
+    cardRadius: 16,
+    boxRadius: 16,
+    buttonRadius: 12,
+    chipRadius: 999,
+    inputRadius: 12,
+    borderWidth: 1,
+  },
+  modes: {
+    dark: {
+      background: '#14100D',
+      surface: '#1F1814',
+      surfaceElevated: '#2B211B',
+      surfaceMuted: '#19130F',
+      border: '#443429',
+      text: '#FFF7ED',
+      textSecondary: '#E7D5C5',
+      textMuted: '#B89F8D',
+      primary: '#F97316',
+      primaryText: '#1F0C02',
+      accent: '#FACC15',
+    },
+    light: {
+      background: '#FDF8F3',
+      surface: '#FFFFFF',
+      surfaceElevated: '#F7EDE2',
+      surfaceMuted: '#EFE0CF',
+      border: '#E5D0BA',
+      text: '#29170B',
+      textSecondary: '#573B26',
+      textMuted: '#85654D',
+      primary: '#C2410C',
+      primaryText: '#FFFFFF',
+      accent: '#B45309',
+    },
+  },
+});

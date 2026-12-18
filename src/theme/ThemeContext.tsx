@@ -2,42 +2,74 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import {
-  DARK_VITRINE_THEME,
-  getKatalogoTheme,
+  DEFAULT_THEME_PRESET_ID,
+  getThemePreset,
+  resolveKatalogoTheme,
+  THEME_PRESET_MAP,
+  THEME_PRESETS,
+  ThemePresetId,
+} from './presets';
+import { DARK_VITRINE_THEME } from './themes';
+import {
   KatalogoTheme,
   ThemeColors,
   ThemeMode,
-} from './themes';
+  ThemePresetDefinition,
+  ThemeVisualTokens,
+} from './types';
 
-const THEME_STORAGE_KEY = '@katalogo:theme_mode_v1';
+export const THEME_STORAGE_KEY = '@katalogo:theme_mode_v1';
+export const THEME_PRESET_STORAGE_KEY = '@katalogo:theme_preset_v1';
 
 export interface ThemeContextValue {
   theme: KatalogoTheme;
   themeMode: ThemeMode;
+  themePresetId: ThemePresetId;
+  themePreset: ThemePresetDefinition;
+  availablePresets: readonly ThemePresetDefinition[];
   colors: ThemeColors;
+  tokens: ThemeVisualTokens;
   isDark: boolean;
   setThemeMode: (mode: ThemeMode) => Promise<void>;
   toggleThemeMode: () => Promise<void>;
+  setThemePreset: (presetId: ThemePresetId) => Promise<void>;
+  cycleThemePreset: () => Promise<void>;
 }
+
+const DEFAULT_PRESET = getThemePreset(DEFAULT_THEME_PRESET_ID);
 
 const ThemeContext = createContext<ThemeContextValue>({
   theme: DARK_VITRINE_THEME,
   themeMode: 'dark',
+  themePresetId: DEFAULT_THEME_PRESET_ID,
+  themePreset: DEFAULT_PRESET,
+  availablePresets: THEME_PRESETS,
   colors: DARK_VITRINE_THEME.colors,
+  tokens: DARK_VITRINE_THEME.tokens,
   isDark: true,
   setThemeMode: async () => {},
   toggleThemeMode: async () => {},
+  setThemePreset: async () => {},
+  cycleThemePreset: async () => {},
 });
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [themeMode, setThemeModeState] = useState<ThemeMode>('dark');
+  const [themePresetId, setThemePresetIdState] = useState<ThemePresetId>(DEFAULT_THEME_PRESET_ID);
 
   useEffect(() => {
     let mounted = true;
-    AsyncStorage.getItem(THEME_STORAGE_KEY)
-      .then((saved) => {
-        if (mounted && (saved === 'light' || saved === 'dark')) {
-          setThemeModeState(saved);
+    Promise.all([
+      AsyncStorage.getItem(THEME_STORAGE_KEY),
+      AsyncStorage.getItem(THEME_PRESET_STORAGE_KEY),
+    ])
+      .then(([savedMode, savedPreset]) => {
+        if (!mounted) return;
+        if (savedMode === 'light' || savedMode === 'dark') {
+          setThemeModeState(savedMode);
+        }
+        if (savedPreset && THEME_PRESET_MAP[savedPreset]) {
+          setThemePresetIdState(savedPreset);
         }
       })
       .catch(() => {});
@@ -46,7 +78,11 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const theme = useMemo(() => getKatalogoTheme(themeMode), [themeMode]);
+  const themePreset = useMemo(() => getThemePreset(themePresetId), [themePresetId]);
+  const theme = useMemo(
+    () => resolveKatalogoTheme(themePresetId, themeMode),
+    [themePresetId, themeMode]
+  );
 
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
@@ -57,6 +93,10 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       }
       if (document.documentElement?.style) {
         document.documentElement.style.colorScheme = theme.isDark ? 'dark' : 'light';
+        document.documentElement.style.backgroundColor = theme.colors.background;
+      }
+      if (document.body?.style) {
+        document.body.style.backgroundColor = theme.colors.background;
       }
     } catch {}
   }, [theme]);
@@ -72,16 +112,44 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     await setThemeMode(themeMode === 'dark' ? 'light' : 'dark');
   }, [themeMode, setThemeMode]);
 
+  const setThemePreset = useCallback(async (presetId: ThemePresetId) => {
+    const resolved = getThemePreset(presetId).id;
+    setThemePresetIdState(resolved);
+    try {
+      await AsyncStorage.setItem(THEME_PRESET_STORAGE_KEY, resolved);
+    } catch {}
+  }, []);
+
+  const cycleThemePreset = useCallback(async () => {
+    const currentIndex = THEME_PRESETS.findIndex((p) => p.id === themePreset.id);
+    const nextIndex = currentIndex >= 0 ? (currentIndex + 1) % THEME_PRESETS.length : 0;
+    await setThemePreset(THEME_PRESETS[nextIndex].id);
+  }, [themePreset.id, setThemePreset]);
+
   const value = useMemo<ThemeContextValue>(
     () => ({
       theme,
       themeMode,
+      themePresetId: themePreset.id,
+      themePreset,
+      availablePresets: THEME_PRESETS,
       colors: theme.colors,
+      tokens: theme.tokens,
       isDark: theme.isDark,
       setThemeMode,
       toggleThemeMode,
+      setThemePreset,
+      cycleThemePreset,
     }),
-    [theme, themeMode, setThemeMode, toggleThemeMode]
+    [
+      theme,
+      themeMode,
+      themePreset,
+      setThemeMode,
+      toggleThemeMode,
+      setThemePreset,
+      cycleThemePreset,
+    ]
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

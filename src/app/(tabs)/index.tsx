@@ -23,7 +23,7 @@ const KATALOGO_LOGO = require('../../../assets/icon.png');
 export default function ShelfScreen() {
   const router = useRouter();
   const { width } = useWindowDimensions();
-  const { colors, isDark, toggleThemeMode } = useTheme();
+  const { colors, tokens, isDark, toggleThemeMode } = useTheme();
   const {
     collections,
     activeCollection,
@@ -199,7 +199,12 @@ export default function ShelfScreen() {
           <View
             style={[
               styles.searchBar,
-              { backgroundColor: colors.surface, borderColor: colors.border },
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+                borderRadius: tokens.inputRadius,
+                borderWidth: tokens.borderWidth,
+              },
             ]}
           >
             <Ionicons name="search" size={18} color={colors.textMuted} />
@@ -325,7 +330,12 @@ export default function ShelfScreen() {
             <View
               style={[
                 styles.emptyBox,
-                { backgroundColor: colors.surface, borderColor: colors.border },
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                  borderRadius: tokens.boxRadius,
+                  borderWidth: tokens.borderWidth,
+                },
               ]}
             >
               <Ionicons name={activeTemplate.icon as any} size={42} color={colors.primary} />

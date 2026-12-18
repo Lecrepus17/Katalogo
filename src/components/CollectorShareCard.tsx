@@ -1,6 +1,7 @@
 import React from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useTheme } from '../theme';
 import { CatalogItem, Collection, CollectionTemplate } from '../types/collection';
 import { STATUS_LABELS } from './CatalogItemCard';
 
@@ -20,20 +21,40 @@ export const CollectorShareCard = React.forwardRef<
   React.ComponentRef<typeof View>,
   CollectorShareCardProps
 >(({ item, collection, template, resolvedPhotoUri }, ref) => {
+    const { colors, tokens } = useTheme();
     const uri = resolvedPhotoUri || item.media[0]?.uri || item.media[0]?.thumbnailUri;
-    const accent = collection.accentColor || template.accentColor || '#10B981';
+    const accent = collection.accentColor || template.accentColor || colors.primary;
 
     return (
-      <View ref={ref} collapsable={false} style={[styles.card, { borderColor: accent }]}>
+      <View
+        ref={ref}
+        collapsable={false}
+        style={[
+          styles.card,
+          {
+            backgroundColor: colors.background,
+            borderColor: accent,
+            borderRadius: tokens.cardRadius,
+            borderWidth: Math.max(2, tokens.borderWidth),
+          },
+        ]}
+      >
         <View style={styles.topRow}>
           <View style={styles.brandRow}>
             <Image source={KATALOGO_LOGO} style={styles.brandLogo} resizeMode="cover" />
             <Text style={[styles.brandTag, { color: accent }]}>KATALOGO • {collection.name}</Text>
           </View>
-          <Text style={styles.statusTag}>{STATUS_LABELS[item.status]}</Text>
+          <Text
+            style={[
+              styles.statusTag,
+              { color: colors.text, backgroundColor: colors.surfaceElevated },
+            ]}
+          >
+            {STATUS_LABELS[item.status]}
+          </Text>
         </View>
 
-        <View style={styles.photoBox}>
+        <View style={[styles.photoBox, { backgroundColor: colors.surface }]}>
           {uri ? (
             <Image source={{ uri }} style={styles.photo} resizeMode="cover" />
           ) : (
@@ -41,16 +62,22 @@ export const CollectorShareCard = React.forwardRef<
           )}
         </View>
 
-        <Text style={styles.title}>{item.displayTitle}</Text>
+        <Text style={[styles.title, { color: colors.text }]}>{item.displayTitle}</Text>
 
         <View style={styles.metaGrid}>
           {template.fields.slice(0, 6).map((field) => {
             const val = item.customFields[field.key];
             if (val === undefined || val === null || val === '') return null;
             return (
-              <View key={field.key} style={styles.metaPill}>
-                <Text style={styles.metaLabel}>{field.label}: </Text>
-                <Text style={styles.metaValue}>
+              <View
+                key={field.key}
+                style={[
+                  styles.metaPill,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                ]}
+              >
+                <Text style={[styles.metaLabel, { color: colors.textMuted }]}>{field.label}: </Text>
+                <Text style={[styles.metaValue, { color: colors.text }]}>
                   {Array.isArray(val) ? val.join(', ') : String(val)}
                   {field.unit ? ` ${field.unit}` : ''}
                 </Text>
@@ -67,7 +94,6 @@ CollectorShareCard.displayName = 'CollectorShareCard';
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: '#0B0F17',
     borderWidth: 2,
     borderRadius: 18,
     padding: 16,
@@ -97,10 +123,8 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
   },
   statusTag: {
-    color: '#F8FAFC',
     fontSize: 11,
     fontWeight: '700',
-    backgroundColor: '#1B2434',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 999,
@@ -108,7 +132,6 @@ const styles = StyleSheet.create({
   photoBox: {
     height: 180,
     borderRadius: 12,
-    backgroundColor: '#131A26',
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
@@ -118,7 +141,6 @@ const styles = StyleSheet.create({
     height: '100%',
   },
   title: {
-    color: '#F8FAFC',
     fontSize: 18,
     fontWeight: '800',
   },
@@ -129,18 +151,16 @@ const styles = StyleSheet.create({
   },
   metaPill: {
     flexDirection: 'row',
-    backgroundColor: '#131A26',
+    borderWidth: 1,
     borderRadius: 8,
     paddingHorizontal: 8,
     paddingVertical: 4,
   },
   metaLabel: {
-    color: '#94A3B8',
     fontSize: 11,
     fontWeight: '600',
   },
   metaValue: {
-    color: '#F8FAFC',
     fontSize: 11,
     fontWeight: '700',
   },

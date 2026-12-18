@@ -1,0 +1,45 @@
+import { defineThemePreset } from '../createThemePreset';
+
+export const oceanCobaltPreset = defineThemePreset({
+  id: 'ocean_cobalt',
+  name: 'Oceano Cobalto',
+  shortLabel: 'Oceano',
+  description: 'Azuis profundos e cristalinos pensados para catalogação limpa e técnica.',
+  icon: 'water-outline',
+  tokens: {
+    cardRadius: 14,
+    boxRadius: 14,
+    buttonRadius: 10,
+    chipRadius: 999,
+    inputRadius: 10,
+    borderWidth: 1,
+  },
+  modes: {
+    dark: {
+      background: '#08111E',
+      surface: '#0F1D30',
+      surfaceElevated: '#172A44',
+      surfaceMuted: '#0B1626',
+      border: '#264063',
+      text: '#F0F7FF',
+      textSecondary: '#C7DCF5',
+      textMuted: '#88A6C9',
+      primary: '#60A5FA',
+      primaryText: '#061326',
+      accent: '#14B8A6',
+    },
+    light: {
+      background: '#F1F7FE',
+      surface: '#FFFFFF',
+      surfaceElevated: '#E6F0FC',
+      surfaceMuted: '#D6E6F9',
+      border: '#BFD8F6',
+      text: '#0C1E38',
+      textSecondary: '#2C466B',
+      textMuted: '#58759C',
+      primary: '#1D4ED8',
+      primaryText: '#FFFFFF',
+      accent: '#0D9488',
+    },
+  },
+});
