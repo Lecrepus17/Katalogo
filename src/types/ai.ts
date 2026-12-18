@@ -12,6 +12,14 @@ export interface AiProviderConfig {
   apiKey?: string;
   model?: string;
   ollamaBaseUrl?: string;
+  /** Usa o Proxy Seguro no Supabase (vision-catalog-proxy) quando não houver chave pessoal digitada */
+  useSupabaseProxy?: boolean;
+  /** URL completa da Edge Function (ou derivada automaticamente da URL do Supabase) */
+  supabaseProxyUrl?: string;
+  /** Anon Key pública do projeto Supabase (nunca service_role) usada no header apikey do proxy */
+  supabaseAnonKey?: string;
+  /** Fallback automático para heurística local offline caso todos os provedores online falhem */
+  offlineFallback?: boolean;
   enableOpenFoodFactsFallback: boolean;
   /** Intervalo mínimo entre requisições no processamento em lote (ms) para evitar 429 */
   batchDelayMs: number;
@@ -20,11 +28,25 @@ export interface AiProviderConfig {
 }
 
 export const DEFAULT_AI_PROVIDER_MODELS: Record<AiProviderId, string> = {
-  gemini: 'gemini-2.5-flash',
-  openrouter: 'google/gemini-2.5-flash',
-  groq: 'meta-llama/llama-4-scout-17b-16e-instruct',
-  ollama: 'llava:latest',
+  gemini: 'gemini-flash-lite-latest',
+  openrouter: 'google/gemma-4-31b-it:free',
+  groq: 'qwen/qwen3.8-27b',
+  ollama: 'llama3.2-vision',
   offline: 'local-heuristic-v1',
+};
+
+export const AI_PROVIDER_FALLBACK_MODELS: Record<
+  Exclude<AiProviderId, 'ollama' | 'offline'>,
+  string[]
+> = {
+  gemini: ['gemini-flash-lite-latest', 'gemini-2.5-flash', 'gemini-flash-latest'],
+  groq: ['qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
+  openrouter: [
+    'google/gemma-4-31b-it:free',
+    'google/gemma-4-26b-a4b-it:free',
+    'nvidia/nemotron-3.5-super-vl:free',
+    'openrouter/free',
+  ],
 };
 
 export interface VisionExtractionResult {
@@ -33,6 +55,9 @@ export interface VisionExtractionResult {
   tags: string[];
   confiancaIa: number;
   providerUsed: AiProviderId;
+  modelUsed?: string;
+  fallbackUsed?: boolean;
+  usedSupabaseProxy?: boolean;
   rawJsonText?: string;
   notes?: string;
 }

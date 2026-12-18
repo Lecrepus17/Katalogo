@@ -16,6 +16,7 @@ import {
 } from '../data/presets/collectionPresets';
 import { offlineRepository } from '../repositories/OfflineCollectionRepository';
 import { BatchImportQueue } from '../services/ai/BatchImportQueue';
+import { resolveSupabaseVisionProxyUrl } from '../services/ai/VisionCatalogService';
 import {
   readStoredMediaBase64,
   storeRestoredMediaBase64,
@@ -24,7 +25,12 @@ import {
   exportFullZipBackup,
   importFullZipBackup,
 } from '../services/sync/BackupArchiveService';
-import { authenticateWithGoogleDrive } from '../services/sync/GoogleAuthService';
+import {
+  authenticateWithGoogleDrive,
+  ensureValidGoogleAccessToken,
+  GoogleAuthSession,
+  isGoogleAccessTokenFresh,
+} from '../services/sync/GoogleAuthService';
 import { GoogleDriveSyncService } from '../services/sync/GoogleDriveSyncService';
 import { SmartMergeEngine } from '../services/sync/SmartMergeEngine';
 import {
@@ -45,16 +51,26 @@ import { buildItemDisplayTitle, buildItemSearchTokens } from '../utils/normaliza
 
 const AI_CONFIG_KEY = '@katalogo:ai_config_v1';
 const GOOGLE_CLIENT_ID_KEY = '@katalogo:google_client_id_v1';
+const GOOGLE_AUTH_META_KEY = '@katalogo:google_auth_meta_v1';
 const SUPABASE_CONFIG_KEY = '@katalogo:supabase_config_v1';
 const SECURE_API_KEY = 'katalogo_ai_api_key_v1';
 const SECURE_DRIVE_TOKEN = 'katalogo_drive_token_v1';
+const SECURE_DRIVE_REFRESH_TOKEN = 'katalogo_drive_refresh_token_v1';
+const SECURE_GOOGLE_CLIENT_SECRET = 'katalogo_google_client_secret_v1';
 const SECURE_SUPABASE_ANON_KEY = 'katalogo_supabase_anon_key_v1';
 
 const DEFAULT_AI_CONFIG: AiProviderConfig = {
   provider: 'gemini',
-  apiKey: process.env.EXPO_PUBLIC_GEMINI_API_KEY || '',
-  model: 'gemini-2.5-flash',
+  apiKey: '',
+  model: 'gemini-flash-lite-latest',
   ollamaBaseUrl: process.env.EXPO_PUBLIC_OLLAMA_BASE_URL || 'http://localhost:11434',
+  useSupabaseProxy: true,
+  supabaseProxyUrl: resolveSupabaseVisionProxyUrl(
+    process.env.EXPO_PUBLIC_VISION_PROXY_URL,
+    process.env.EXPO_PUBLIC_SUPABASE_URL
+  ),
+  supabaseAnonKey: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '',
+  offlineFallback: true,
   enableOpenFoodFactsFallback: true,
   batchDelayMs: 650,
   batchMaxRetries: 3,
@@ -103,6 +119,8 @@ export interface AppContextValue {
   activeStats: CollectionStats;
   aiConfig: AiProviderConfig;
   googleClientId: string;
+  googleClientSecret: string;
+  googleAuthSession: GoogleAuthSession;
   driveAccessToken: string;
   supabaseConfig: SupabaseSyncConfig;
   batchQueue: BatchImportQueue;
@@ -124,8 +142,11 @@ export interface AppContextValue {
   deleteItem: (itemId: string) => Promise<void>;
   updateAiConfig: (patch: Partial<AiProviderConfig>) => Promise<void>;
   setGoogleClientId: (clientId: string) => Promise<void>;
+  setGoogleClientSecret: (clientSecret: string) => Promise<void>;
   setDriveAccessToken: (token: string) => Promise<void>;
   connectGoogleDriveOAuth: () => Promise<{ ok: boolean; message: string }>;
+  refreshGoogleDriveSession: () => Promise<{ ok: boolean; message: string }>;
+  disconnectGoogleDrive: () => Promise<void>;
   updateSupabaseConfig: (patch: Partial<SupabaseSyncConfig>) => Promise<void>;
   exportBackupJson: () => Promise<string>;
   importBackupJson: (jsonText: string) => Promise<{
@@ -161,10 +182,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [googleClientId, setGoogleClientIdState] = useState<string>(
     process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID || ''
   );
-  const [driveAccessToken, setDriveAccessTokenState] = useState<string>('');
+  const [googleClientSecret, setGoogleClientSecretState] = useState<string>(
+    process.env.EXPO_PUBLIC_GOOGLE_CLIENT_SECRET || ''
+  );
+  const [googleAuthSession, setGoogleAuthSessionState] = useState<GoogleAuthSession>({
+    accessToken: '',
+  });
+  const driveAccessToken = googleAuthSession.accessToken;
   const [supabaseConfig, setSupabaseConfig] = useState<SupabaseSyncConfig>(
     DEFAULT_SUPABASE_SYNC_CONFIG
   );
+
+  const persistGoogleSession = useCallback(async (next: GoogleAuthSession) => {
+    setGoogleAuthSessionState(next);
+    const meta = {
+      expiresAt: next.expiresAt,
+      userEmail: next.userEmail,
+      connectedAt: next.connectedAt,
+    };
+    await Promise.all([
+      writeSecret(SECURE_DRIVE_TOKEN, next.accessToken || ''),
+      writeSecret(SECURE_DRIVE_REFRESH_TOKEN, next.refreshToken || ''),
+      AsyncStorage.setItem(GOOGLE_AUTH_META_KEY, JSON.stringify(meta)).catch(() => {}),
+    ]);
+  }, []);
 
   const batchQueueRef = useRef<BatchImportQueue>(new BatchImportQueue());
   const [batchItems, setBatchItems] = useState<BatchQueueItem[]>([]);
@@ -202,14 +243,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           rawAi,
           storedApiKey,
           storedDriveToken,
+          storedDriveRefreshToken,
+          rawGoogleMeta,
           storedGoogleClientId,
+          storedGoogleClientSecret,
           rawSupa,
           storedSupaKey,
         ] = await Promise.all([
           AsyncStorage.getItem(AI_CONFIG_KEY),
           readSecret(SECURE_API_KEY),
           readSecret(SECURE_DRIVE_TOKEN),
+          readSecret(SECURE_DRIVE_REFRESH_TOKEN),
+          AsyncStorage.getItem(GOOGLE_AUTH_META_KEY),
           AsyncStorage.getItem(GOOGLE_CLIENT_ID_KEY),
+          readSecret(SECURE_GOOGLE_CLIENT_SECRET),
           AsyncStorage.getItem(SUPABASE_CONFIG_KEY),
           readSecret(SECURE_SUPABASE_ANON_KEY),
         ]);
@@ -224,12 +271,55 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           } else if (storedApiKey) {
             setAiConfig((prev) => ({ ...prev, apiKey: storedApiKey }));
           }
+
+          const resolvedClientId =
+            storedGoogleClientId || process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID || '';
+          const resolvedClientSecret =
+            storedGoogleClientSecret || process.env.EXPO_PUBLIC_GOOGLE_CLIENT_SECRET || '';
           if (storedGoogleClientId) {
             setGoogleClientIdState(storedGoogleClientId);
           }
-          if (storedDriveToken) {
-            setDriveAccessTokenState(storedDriveToken);
+          if (storedGoogleClientSecret) {
+            setGoogleClientSecretState(storedGoogleClientSecret);
           }
+
+          let parsedMeta: Partial<GoogleAuthSession> = {};
+          if (rawGoogleMeta) {
+            try {
+              parsedMeta = JSON.parse(rawGoogleMeta) as Partial<GoogleAuthSession>;
+            } catch {}
+          }
+
+          const hydratedSession: GoogleAuthSession = {
+            accessToken: storedDriveToken || '',
+            refreshToken: storedDriveRefreshToken || undefined,
+            expiresAt: parsedMeta.expiresAt,
+            userEmail: parsedMeta.userEmail,
+            connectedAt: parsedMeta.connectedAt,
+          };
+
+          if (hydratedSession.accessToken || hydratedSession.refreshToken) {
+            setGoogleAuthSessionState(hydratedSession);
+            // Renovação proativa silenciosa em background se houver refresh_token e o access_token estiver expirando
+            if (
+              hydratedSession.refreshToken &&
+              resolvedClientId &&
+              !isGoogleAccessTokenFresh(hydratedSession)
+            ) {
+              ensureValidGoogleAccessToken({
+                session: hydratedSession,
+                clientId: resolvedClientId,
+                clientSecret: resolvedClientSecret,
+              })
+                .then((res) => {
+                  if (mounted && res.ok && res.refreshed) {
+                    persistGoogleSession(res.session).catch(() => {});
+                  }
+                })
+                .catch(() => {});
+            }
+          }
+
           if (rawSupa || storedSupaKey) {
             const parsedSupa = rawSupa
               ? (JSON.parse(rawSupa) as Partial<SupabaseSyncConfig>)
@@ -459,18 +549,67 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     } catch {}
   }, []);
 
-  const setDriveAccessToken = useCallback(async (token: string) => {
-    setDriveAccessTokenState(token);
-    await writeSecret(SECURE_DRIVE_TOKEN, token);
+  const setGoogleClientSecret = useCallback(async (clientSecret: string) => {
+    setGoogleClientSecretState(clientSecret);
+    await writeSecret(SECURE_GOOGLE_CLIENT_SECRET, clientSecret);
   }, []);
 
+  const setDriveAccessToken = useCallback(
+    async (token: string) => {
+      await persistGoogleSession({
+        ...googleAuthSession,
+        accessToken: token,
+        // Token manual não tem expiresAt conhecido, evita invalidação prematura
+        expiresAt: token ? undefined : undefined,
+      });
+    },
+    [googleAuthSession, persistGoogleSession]
+  );
+
   const connectGoogleDriveOAuth = useCallback(async () => {
-    const authRes = await authenticateWithGoogleDrive(googleClientId);
-    if (authRes.ok && authRes.accessToken) {
-      await setDriveAccessToken(authRes.accessToken);
+    const authRes = await authenticateWithGoogleDrive(googleClientId, {
+      clientSecret: googleClientSecret,
+    });
+    if (authRes.ok && authRes.session) {
+      // Preserva um refreshToken anterior se o Google não devolveu um novo neste login
+      const nextSession: GoogleAuthSession = {
+        ...authRes.session,
+        refreshToken: authRes.session.refreshToken || googleAuthSession.refreshToken,
+      };
+      await persistGoogleSession(nextSession);
+    } else if (authRes.ok && authRes.accessToken) {
+      await persistGoogleSession({
+        ...googleAuthSession,
+        accessToken: authRes.accessToken,
+        expiresAt: authRes.expiresAt,
+      });
     }
     return { ok: authRes.ok, message: authRes.message };
-  }, [googleClientId, setDriveAccessToken]);
+  }, [googleClientId, googleClientSecret, googleAuthSession, persistGoogleSession]);
+
+  const refreshGoogleDriveSession = useCallback(async () => {
+    const res = await ensureValidGoogleAccessToken({
+      session: googleAuthSession,
+      clientId: googleClientId,
+      clientSecret: googleClientSecret,
+      forceRefresh: true,
+    });
+    if (res.ok && res.accessToken) {
+      await persistGoogleSession(res.session);
+      return {
+        ok: true,
+        message: res.message || 'Sessão Google renovada com sucesso!',
+      };
+    }
+    return {
+      ok: false,
+      message: res.message || 'Não foi possível renovar a sessão Google.',
+    };
+  }, [googleAuthSession, googleClientId, googleClientSecret, persistGoogleSession]);
+
+  const disconnectGoogleDrive = useCallback(async () => {
+    await persistGoogleSession({ accessToken: '' });
+  }, [persistGoogleSession]);
 
   const updateSupabaseConfig = useCallback(async (patch: Partial<SupabaseSyncConfig>) => {
     setSupabaseConfig((prev) => {
@@ -568,35 +707,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const syncWithDrive = useCallback(async () => {
     try {
-      const tombstones = await offlineRepository.getTombstones();
-      const localPayload = GoogleDriveSyncService.buildBackupPayload({
-        collections,
-        customTemplates,
-        items: allItems,
-        tombstones,
-        deviceLabel: Platform.OS,
-      });
+      const executeSyncWithToken = async (tokenToUse: string) => {
+        const tombstones = await offlineRepository.getTombstones();
+        const localPayload = GoogleDriveSyncService.buildBackupPayload({
+          collections,
+          customTemplates,
+          items: allItems,
+          tombstones,
+          deviceLabel: Platform.OS,
+        });
 
-      const localAssetsByHash = new Map<string, ItemMediaAsset>();
-      for (const item of allItems) {
-        for (const asset of item.media || []) {
-          if (asset.sha256 && !localAssetsByHash.has(asset.sha256)) {
-            localAssetsByHash.set(asset.sha256, asset);
+        const localAssetsByHash = new Map<string, ItemMediaAsset>();
+        for (const item of allItems) {
+          for (const asset of item.media || []) {
+            if (asset.sha256 && !localAssetsByHash.has(asset.sha256)) {
+              localAssetsByHash.set(asset.sha256, asset);
+            }
           }
         }
-      }
 
-      const res = await GoogleDriveSyncService.syncWithGoogleDrive(
-        driveAccessToken,
-        localPayload,
-        {
+        return GoogleDriveSyncService.syncWithGoogleDrive(tokenToUse, localPayload, {
           uploadPhotoFn: async (sha256, photosFolderId) => {
             const localAsset = localAssetsByHash.get(sha256);
             if (!localAsset) return null;
             const b64 = await readStoredMediaBase64(localAsset);
             if (!b64) return null;
             return GoogleDriveSyncService.uploadPhotoBase64(
-              driveAccessToken,
+              tokenToUse,
               photosFolderId,
               sha256,
               b64,
@@ -606,7 +743,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           downloadPhotoFn: async (entry) => {
             if (!entry.driveFileId) return null;
             const b64 = await GoogleDriveSyncService.downloadPhotoBase64(
-              driveAccessToken,
+              tokenToUse,
               entry.driveFileId
             );
             return storeRestoredMediaBase64(entry.sha256, b64, {
@@ -614,8 +751,59 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               driveFileId: entry.driveFileId,
             });
           },
+        });
+      };
+
+      // 1. Garante token válido (renova silenciosamente via refresh_token antes de expirar)
+      const ensured = await ensureValidGoogleAccessToken({
+        session: googleAuthSession,
+        clientId: googleClientId,
+        clientSecret: googleClientSecret,
+      });
+
+      if (!ensured.ok || !ensured.accessToken) {
+        return {
+          ok: false,
+          message:
+            ensured.message ||
+            'Conecte sua conta Google ou informe um token OAuth válido antes de sincronizar.',
+        };
+      }
+
+      let activeSession = ensured.session;
+      if (ensured.refreshed) {
+        await persistGoogleSession(activeSession);
+      }
+
+      let res;
+      try {
+        res = await executeSyncWithToken(ensured.accessToken);
+      } catch (firstErr) {
+        const msg = firstErr instanceof Error ? firstErr.message : String(firstErr);
+        // 2. Se o Drive responder 401 (token expirado/revogado no servidor), tenta 1 renovação forçada automática
+        if (msg.includes('(401)')) {
+          const retriedAuth = await ensureValidGoogleAccessToken({
+            session: activeSession,
+            clientId: googleClientId,
+            clientSecret: googleClientSecret,
+            forceRefresh: true,
+          });
+          if (retriedAuth.ok && retriedAuth.accessToken) {
+            activeSession = retriedAuth.session;
+            await persistGoogleSession(activeSession);
+            res = await executeSyncWithToken(retriedAuth.accessToken);
+          } else {
+            return {
+              ok: false,
+              message:
+                retriedAuth.message ||
+                'Sessão Google expirada (401). Toque em "Reconectar Google (OAuth)".',
+            };
+          }
+        } else {
+          throw firstErr;
         }
-      );
+      }
 
       if (res.ok && res.mergeResult?.hasLocalChangesToApply) {
         await offlineRepository.applyMergedSnapshot({
@@ -633,7 +821,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         message: err instanceof Error ? err.message : 'Erro ao sincronizar com Google Drive.',
       };
     }
-  }, [collections, customTemplates, allItems, driveAccessToken, refreshState]);
+  }, [
+    collections,
+    customTemplates,
+    allItems,
+    googleAuthSession,
+    googleClientId,
+    googleClientSecret,
+    persistGoogleSession,
+    refreshState,
+  ]);
 
   const syncWithSupabase = useCallback(async () => {
     try {
@@ -750,6 +947,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return built.length;
   }, [activeCollection.id, customTemplates, bulkSaveItems]);
 
+  const effectiveAiConfig = useMemo<AiProviderConfig>(() => {
+    const derivedProxyUrl = resolveSupabaseVisionProxyUrl(
+      aiConfig.supabaseProxyUrl,
+      supabaseConfig.url
+    );
+    return {
+      ...aiConfig,
+      useSupabaseProxy: aiConfig.useSupabaseProxy ?? true,
+      offlineFallback: aiConfig.offlineFallback ?? true,
+      supabaseProxyUrl: derivedProxyUrl || undefined,
+      supabaseAnonKey: aiConfig.supabaseAnonKey || supabaseConfig.anonKey || undefined,
+    };
+  }, [aiConfig, supabaseConfig.url, supabaseConfig.anonKey]);
+
   const value = useMemo<AppContextValue>(
     () => ({
       ready,
@@ -761,8 +972,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       activeItems,
       allItems,
       activeStats,
-      aiConfig,
+      aiConfig: effectiveAiConfig,
       googleClientId,
+      googleClientSecret,
+      googleAuthSession,
       driveAccessToken,
       supabaseConfig,
       batchQueue: batchQueueRef.current,
@@ -779,8 +992,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       deleteItem,
       updateAiConfig,
       setGoogleClientId,
+      setGoogleClientSecret,
       setDriveAccessToken,
       connectGoogleDriveOAuth,
+      refreshGoogleDriveSession,
+      disconnectGoogleDrive,
       updateSupabaseConfig,
       exportBackupJson,
       importBackupJson,
@@ -800,8 +1016,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       activeItems,
       allItems,
       activeStats,
-      aiConfig,
+      effectiveAiConfig,
       googleClientId,
+      googleClientSecret,
+      googleAuthSession,
       driveAccessToken,
       supabaseConfig,
       batchItems,
@@ -817,8 +1035,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       deleteItem,
       updateAiConfig,
       setGoogleClientId,
+      setGoogleClientSecret,
       setDriveAccessToken,
       connectGoogleDriveOAuth,
+      refreshGoogleDriveSession,
+      disconnectGoogleDrive,
       updateSupabaseConfig,
       exportBackupJson,
       importBackupJson,

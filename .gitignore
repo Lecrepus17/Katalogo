@@ -27,6 +27,9 @@ docs/imagensDosProblemas/
 .env.*
 !.env.example
 
+# Supabase local CLI temp metadata
+supabase/.temp/
+
 # Native build and cache files
 android/.gradle/
 android/app/build/

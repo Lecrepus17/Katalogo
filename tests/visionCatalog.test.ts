@@ -7,9 +7,12 @@ import {
   VisionCatalogService,
   extractOfflineHeuristics,
   sanitizeApiKey,
+  validateGeminiApiKey,
 } from '../src/services/ai/VisionCatalogService';
 import { parseVisionCatalogResponse } from '../src/services/ai/VisionJsonParser';
 import { buildVisionCatalogPrompt } from '../src/services/ai/VisionPromptBuilder';
+import { obfuscateSecret } from '../src/utils/secretObfuscator';
+import { handleVisionCatalogProxyRequest } from '../supabase/functions/vision-catalog-proxy/index';
 
 test('gera prompt multimodal dinâmico injetando vocabulário de marcas existentes', () => {
   const { systemInstruction, userPrompt } = buildVisionCatalogPrompt({
@@ -143,4 +146,145 @@ test('sanitiza API key e executa heurística offline + OpenFoodFacts mockado', a
   });
   assert.equal(geminiResult.customFields.marca, 'Red Bull');
   assert.equal(geminiResult.customFields.volumeMl, 250);
+});
+
+test('valida chaves Gemini AIza/AQ/ofuscadas, chama Proxy Supabase sem chave no cliente e aplica fallback offline', async () => {
+  assert.equal(validateGeminiApiKey('AIzaSyFakeKey1234567890'), true);
+  assert.equal(validateGeminiApiKey('AQ.Ab8RN6FakeTestKey1234567890'), true);
+  assert.equal(validateGeminiApiKey(obfuscateSecret('AQ.Ab8RN6FakeTestKey1234567890')), true);
+  assert.equal(validateGeminiApiKey('chave-invalida'), false);
+
+  // 1. Padrão APK sem chave no cliente -> chama Edge Function Supabase com assinatura X-Katalogo-Signature
+  let capturedHeaders: Record<string, string> = {};
+  const proxyResult = await VisionCatalogService.analyzeItemPhoto({
+    imageBase64: 'YWJjZGVm',
+    template: BEVERAGE_CAN_TEMPLATE,
+    config: {
+      provider: 'gemini',
+      apiKey: '',
+      useSupabaseProxy: true,
+      supabaseProxyUrl: 'https://demo.supabase.co/functions/v1/vision-catalog-proxy',
+      supabaseAnonKey: 'anon-public-key',
+      offlineFallback: true,
+      enableOpenFoodFactsFallback: true,
+      batchDelayMs: 0,
+      batchMaxRetries: 1,
+    },
+    fetchImpl: (async (_url: any, init?: any) => {
+      capturedHeaders = (init?.headers || {}) as Record<string, string>;
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          providerUsed: 'groq',
+          modelUsed: 'meta-llama/llama-4-scout-17b-16e-instruct',
+          fallbackUsed: true,
+          rawText: JSON.stringify({
+            customFields: { marca: 'monster', sabor: 'Ultra Rosa', volumeMl: 473 },
+            confiancaIa: 0.88,
+          }),
+        }),
+        { status: 200 }
+      );
+    }) as typeof fetch,
+  });
+
+  assert.equal(proxyResult.usedSupabaseProxy, true);
+  assert.equal(proxyResult.providerUsed, 'groq');
+  assert.equal(proxyResult.fallbackUsed, true);
+  assert.equal(proxyResult.customFields.marca, 'Monster Energy');
+  assert.ok(capturedHeaders['X-Katalogo-Signature']?.startsWith('katalogo_sig_v1_'));
+  assert.equal(capturedHeaders.apikey, 'anon-public-key');
+
+  // 2. Falha total de rede com offlineFallback=true cai graciosamente na heurística offline
+  const offlineFallbackRes = await VisionCatalogService.analyzeItemPhoto({
+    imageBase64: 'YWJj',
+    fileNameHint: 'monster_ultra_473ml.jpg',
+    template: BEVERAGE_CAN_TEMPLATE,
+    config: {
+      provider: 'gemini',
+      apiKey: '',
+      useSupabaseProxy: true,
+      supabaseProxyUrl: 'https://demo.supabase.co/functions/v1/vision-catalog-proxy',
+      offlineFallback: true,
+      enableOpenFoodFactsFallback: true,
+      batchDelayMs: 0,
+      batchMaxRetries: 1,
+    },
+    fetchImpl: (async () => {
+      throw new Error('Network request failed');
+    }) as typeof fetch,
+  });
+
+  assert.equal(offlineFallbackRes.providerUsed, 'offline');
+  assert.equal(offlineFallbackRes.fallbackUsed, true);
+  assert.equal(offlineFallbackRes.customFields.marca, 'Monster Energy');
+});
+
+test('Edge Function vision-catalog-proxy executa fallback automático Gemini (429) -> Groq Vision (200)', async () => {
+  const envMap: Record<string, string> = {
+    GEMINI_API_KEY: 'AQ.Ab8RN6FakeServerSecret1234567890',
+    GROQ_API_KEY: 'gsk_fake_server_secret',
+    OPENROUTER_API_KEY: 'sk-or-v1-fake',
+  };
+
+  // GET probe
+  const probeRes = await handleVisionCatalogProxyRequest(
+    new Request('https://demo.supabase.co/functions/v1/vision-catalog-proxy', { method: 'GET' }),
+    { getEnv: (k) => envMap[k] }
+  );
+  const probeJson = (await probeRes.json()) as any;
+  assert.equal(probeJson.ok, true);
+  assert.deepEqual(probeJson.configured, { gemini: true, groq: true, openrouter: true });
+
+  // POST: Gemini retorna 429, proxy cai automaticamente para Groq Vision
+  const postRes = await handleVisionCatalogProxyRequest(
+    new Request('https://demo.supabase.co/functions/v1/vision-catalog-proxy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        preferredProvider: 'gemini',
+        systemInstruction: 'Retorne JSON',
+        userPrompt: 'Analise a lata',
+        imageBase64: 'YWJj',
+        mimeType: 'image/jpeg',
+      }),
+    }),
+    {
+      getEnv: (k) => envMap[k],
+      fetchImpl: (async (url: any) => {
+        const u = String(url);
+        if (u.includes('googleapis.com')) {
+          return new Response('Rate limit exceeded', { status: 429 });
+        }
+        if (u.includes('openrouter.ai')) {
+          return new Response('Rate limit exceeded', { status: 429 });
+        }
+        if (u.includes('api.groq.com')) {
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    content: JSON.stringify({
+                      customFields: { marca: 'Monster Energy', sabor: 'Mango Loco', volumeMl: 473 },
+                      confiancaIa: 0.94,
+                    }),
+                  },
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response('unexpected', { status: 500 });
+      }) as typeof fetch,
+    }
+  );
+
+  assert.equal(postRes.status, 200);
+  const postJson = (await postRes.json()) as any;
+  assert.equal(postJson.ok, true);
+  assert.equal(postJson.providerUsed, 'groq');
+  assert.equal(postJson.fallbackUsed, true);
+  assert.ok(postJson.rawText.includes('Mango Loco'));
 });

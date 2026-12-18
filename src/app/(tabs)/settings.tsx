@@ -13,7 +13,9 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { ThemeAppearanceSelector } from '../../components/ThemeAppearanceSelector';
 import { useApp } from '../../context/AppContext';
+import { VisionCatalogService } from '../../services/ai/VisionCatalogService';
 import { getGoogleRedirectUri } from '../../services/sync/GoogleAuthService';
 import { useTheme } from '../../theme';
 import { AiProviderId, DEFAULT_AI_PROVIDER_MODELS } from '../../types/ai';
@@ -34,15 +36,20 @@ const PROVIDERS: Array<{ id: AiProviderId; label: string }> = [
 ];
 
 export default function SettingsScreen() {
-  const { colors, isDark, toggleThemeMode } = useTheme();
+  const { colors, tokens } = useTheme();
   const {
     aiConfig,
     updateAiConfig,
     googleClientId,
     setGoogleClientId,
+    googleClientSecret,
+    setGoogleClientSecret,
+    googleAuthSession,
     driveAccessToken,
     setDriveAccessToken,
     connectGoogleDriveOAuth,
+    refreshGoogleDriveSession,
+    disconnectGoogleDrive,
     supabaseConfig,
     updateSupabaseConfig,
     exportBackupJson,
@@ -55,8 +62,21 @@ export default function SettingsScreen() {
 
   const [syncingDrive, setSyncingDrive] = useState(false);
   const [connectingOAuth, setConnectingOAuth] = useState(false);
+  const [refreshingOAuth, setRefreshingOAuth] = useState(false);
+  const [testingAi, setTestingAi] = useState(false);
   const [syncingSupabase, setSyncingSupabase] = useState(false);
   const [processingZip, setProcessingZip] = useState(false);
+
+  const hasPersistentRefreshToken = Boolean(googleAuthSession.refreshToken);
+  const isGoogleConnected = Boolean(
+    googleAuthSession.accessToken || googleAuthSession.refreshToken
+  );
+  const tokenExpiryLabel = googleAuthSession.expiresAt
+    ? new Date(googleAuthSession.expiresAt).toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : null;
 
   const handleExportJson = async () => {
     const json = await exportBackupJson();
@@ -198,6 +218,16 @@ export default function SettingsScreen() {
     }
   };
 
+  const handleGoogleRefreshNow = async () => {
+    setRefreshingOAuth(true);
+    try {
+      const res = await refreshGoogleDriveSession();
+      showAppAlert(res.ok ? 'Sessão Renovada' : 'Atenção', res.message);
+    } finally {
+      setRefreshingOAuth(false);
+    }
+  };
+
   const handleDriveSync = async () => {
     setSyncingDrive(true);
     try {
@@ -218,6 +248,16 @@ export default function SettingsScreen() {
     }
   };
 
+  const handleTestAiConnection = async () => {
+    setTestingAi(true);
+    try {
+      const res = await VisionCatalogService.testConnection(aiConfig);
+      showAppAlert(res.ok ? 'IA Vision OK!' : 'Falha na IA Vision', res.message);
+    } finally {
+      setTestingAi(false);
+    }
+  };
+
   const handleInstallPwa = async () => {
     const res = await triggerPwaInstallPrompt();
     showAppAlert('Desktop PWA', res.message);
@@ -232,34 +272,18 @@ export default function SettingsScreen() {
           </Text>
 
           {/* Tema */}
-          <View
-            style={[
-              styles.box,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}
-          >
-            <View style={styles.rowBetween}>
-              <View style={styles.flex1}>
-                <Text style={[styles.boxTitle, { color: colors.text }]}>
-                  Modo Claro Mercado / Escuro Vitrine
-                </Text>
-                <Text style={[styles.metaNote, { color: colors.textMuted }]}>
-                  Atual: {isDark ? 'Escuro Vitrine' : 'Claro Mercado'}
-                </Text>
-              </View>
-              <Switch
-                value={!isDark}
-                onValueChange={() => toggleThemeMode()}
-                trackColor={{ false: colors.border, true: colors.primary }}
-              />
-            </View>
-          </View>
+          <ThemeAppearanceSelector />
 
           {/* Provedor de IA Vision */}
           <View
             style={[
               styles.box,
-              { backgroundColor: colors.surface, borderColor: colors.border },
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+                borderRadius: tokens.boxRadius,
+                borderWidth: tokens.borderWidth,
+              },
             ]}
           >
             <Text style={[styles.boxTitle, { color: colors.text }]}>
@@ -324,15 +348,33 @@ export default function SettingsScreen() {
             aiConfig.provider === 'openrouter' ||
             aiConfig.provider === 'groq' ? (
               <>
+                <View style={styles.rowBetween}>
+                  <View style={styles.flex1}>
+                    <Text style={[styles.label, { color: colors.text }]}>
+                      Usar Proxy Seguro no Supabase (Padrão APK)
+                    </Text>
+                    <Text style={[styles.metaNote, { color: colors.textMuted }]}>
+                      Mantém chaves Gemini/Groq/OpenRouter protegidas nos Secrets do Supabase com
+                      fallback automático, sem precisar embutir .env no APK.
+                    </Text>
+                  </View>
+                  <Switch
+                    testID="ai-supabase-proxy-switch"
+                    value={aiConfig.useSupabaseProxy ?? true}
+                    onValueChange={(v) => updateAiConfig({ useSupabaseProxy: v })}
+                    trackColor={{ false: colors.border, true: colors.primary }}
+                  />
+                </View>
+
                 <Text style={[styles.label, { color: colors.textSecondary }]}>
-                  Chave de API (armazenada com segurança no dispositivo)
+                  Chave de API Pessoal (opcional — sobrescreve o Proxy Supabase se preenchida)
                 </Text>
                 <TextInput
                   testID="ai-api-key-input"
                   value={aiConfig.apiKey || ''}
                   onChangeText={(txt) => updateAiConfig({ apiKey: txt })}
                   secureTextEntry
-                  placeholder="Cole sua API Key"
+                  placeholder="Opcional (suporta AIza..., AQ.... ou chave Groq/OpenRouter)"
                   placeholderTextColor={colors.textMuted}
                   style={[
                     styles.input,
@@ -371,6 +413,24 @@ export default function SettingsScreen() {
             <View style={styles.rowBetween}>
               <View style={styles.flex1}>
                 <Text style={[styles.label, { color: colors.text }]}>
+                  Fallback Automático Offline (Padrão OrdoCompanion)
+                </Text>
+                <Text style={[styles.metaNote, { color: colors.textMuted }]}>
+                  Se todos os provedores online falharem ou estiver sem sinal, extrai pistas
+                  localmente sem travar o cadastro.
+                </Text>
+              </View>
+              <Switch
+                testID="ai-offline-fallback-switch"
+                value={aiConfig.offlineFallback ?? true}
+                onValueChange={(v) => updateAiConfig({ offlineFallback: v })}
+                trackColor={{ false: colors.border, true: colors.primary }}
+              />
+            </View>
+
+            <View style={styles.rowBetween}>
+              <View style={styles.flex1}>
+                <Text style={[styles.label, { color: colors.text }]}>
                   Fallback OpenFoodFacts no Scanner
                 </Text>
                 <Text style={[styles.metaNote, { color: colors.textMuted }]}>
@@ -383,13 +443,32 @@ export default function SettingsScreen() {
                 trackColor={{ false: colors.border, true: colors.primary }}
               />
             </View>
+
+            <TouchableOpacity
+              testID="ai-test-connection-btn"
+              disabled={testingAi}
+              onPress={handleTestAiConnection}
+              style={[
+                styles.secondaryBtn,
+                { backgroundColor: colors.surfaceElevated, borderColor: colors.primary },
+              ]}
+            >
+              <Text style={[styles.secondaryBtnText, { color: colors.primary }]}>
+                {testingAi ? 'Testando IA Vision...' : 'Testar Conexão IA Vision'}
+              </Text>
+            </TouchableOpacity>
           </View>
 
           {/* Backup Offline (.zip completo com fotos + .json leve) */}
           <View
             style={[
               styles.box,
-              { backgroundColor: colors.surface, borderColor: colors.border },
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+                borderRadius: tokens.boxRadius,
+                borderWidth: tokens.borderWidth,
+              },
             ]}
           >
             <Text style={[styles.boxTitle, { color: colors.text }]}>
@@ -456,14 +535,59 @@ export default function SettingsScreen() {
           <View
             style={[
               styles.box,
-              { backgroundColor: colors.surface, borderColor: colors.border },
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+                borderRadius: tokens.boxRadius,
+                borderWidth: tokens.borderWidth,
+              },
             ]}
           >
             <Text style={[styles.boxTitle, { color: colors.text }]}>
-              Google Drive OAuth & Sync Incremental de Fotos
+              Google Drive OAuth & Sessão Persistente
             </Text>
+
+            {isGoogleConnected ? (
+              <View
+                testID="google-session-status-badge"
+                style={[
+                  styles.statusBanner,
+                  {
+                    backgroundColor: hasPersistentRefreshToken
+                      ? colors.primarySoft
+                      : colors.surfaceElevated,
+                    borderColor: hasPersistentRefreshToken ? colors.primary : colors.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.label,
+                    { color: hasPersistentRefreshToken ? colors.primary : colors.text },
+                  ]}
+                >
+                  {hasPersistentRefreshToken
+                    ? '✓ Sessão persistente ativa (renovação automática via Refresh Token)'
+                    : '✓ Conectado (renovação silenciosa ativa no navegador)'}
+                </Text>
+                <Text style={[styles.metaNote, { color: colors.textSecondary }]}>
+                  {googleAuthSession.userEmail
+                    ? `Conta: ${googleAuthSession.userEmail}`
+                    : 'Conta Google vinculada'}
+                  {tokenExpiryLabel
+                    ? ` • Próxima renovação automática até ${tokenExpiryLabel}`
+                    : ''}
+                </Text>
+              </View>
+            ) : null}
+
             <Text style={[styles.metaNote, { color: colors.textMuted }]}>
               Redirect URI OAuth: {getGoogleRedirectUri()}
+            </Text>
+            <Text style={[styles.metaNote, { color: colors.textMuted }]}>
+              Dica de longa duração: no Android/iOS o login PKCE salva Refresh Token automático. No
+              Google Cloud Console, publique a tela de consentimento OAuth em status "Em produção"
+              para o login não expirar em 7 dias.
             </Text>
 
             <Text style={[styles.label, { color: colors.textSecondary }]}>
@@ -485,6 +609,30 @@ export default function SettingsScreen() {
               ]}
             />
 
+            {Platform.OS === 'web' ? (
+              <>
+                <Text style={[styles.label, { color: colors.textSecondary }]}>
+                  Google Client Secret (opcional no PC/Web para Refresh Token permanente)
+                </Text>
+                <TextInput
+                  testID="google-client-secret-input"
+                  value={googleClientSecret}
+                  onChangeText={setGoogleClientSecret}
+                  secureTextEntry
+                  placeholder="Opcional no PC pessoal (no Android não é necessário)"
+                  placeholderTextColor={colors.textMuted}
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: colors.surfaceElevated,
+                      borderColor: colors.border,
+                      color: colors.text,
+                    },
+                  ]}
+                />
+              </>
+            ) : null}
+
             <View style={styles.actionRow}>
               <TouchableOpacity
                 testID="google-oauth-connect-btn"
@@ -495,15 +643,31 @@ export default function SettingsScreen() {
                 <Text style={[styles.primaryBtnText, { color: colors.primaryText }]}>
                   {connectingOAuth
                     ? 'Conectando...'
-                    : driveAccessToken
+                    : isGoogleConnected
                     ? 'Reconectar Google (OAuth)'
                     : 'Conectar com Google (OAuth)'}
                 </Text>
               </TouchableOpacity>
 
-              {driveAccessToken ? (
+              {isGoogleConnected ? (
                 <TouchableOpacity
-                  onPress={() => setDriveAccessToken('')}
+                  testID="google-oauth-refresh-btn"
+                  disabled={refreshingOAuth}
+                  onPress={handleGoogleRefreshNow}
+                  style={[
+                    styles.secondaryBtn,
+                    { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+                  ]}
+                >
+                  <Text style={[styles.secondaryBtnText, { color: colors.text }]}>
+                    {refreshingOAuth ? 'Renovando...' : 'Renovar Sessão'}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+
+              {isGoogleConnected ? (
+                <TouchableOpacity
+                  onPress={() => disconnectGoogleDrive()}
                   style={[
                     styles.secondaryBtn,
                     { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
@@ -555,7 +719,12 @@ export default function SettingsScreen() {
           <View
             style={[
               styles.box,
-              { backgroundColor: colors.surface, borderColor: colors.border },
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+                borderRadius: tokens.boxRadius,
+                borderWidth: tokens.borderWidth,
+              },
             ]}
           >
             <Text style={[styles.boxTitle, { color: colors.text }]}>
@@ -659,7 +828,12 @@ export default function SettingsScreen() {
             <View
               style={[
                 styles.box,
-                { backgroundColor: colors.surface, borderColor: colors.border },
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                  borderRadius: tokens.boxRadius,
+                  borderWidth: tokens.borderWidth,
+                },
               ]}
             >
               <Text style={[styles.boxTitle, { color: colors.text }]}>
@@ -692,6 +866,12 @@ const styles = StyleSheet.create({
   pageTitle: { fontSize: 22, fontWeight: '800' },
   box: { borderWidth: 1, borderRadius: 14, padding: 14, gap: 10 },
   boxTitle: { fontSize: 16, fontWeight: '800' },
+  statusBanner: {
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 10,
+    gap: 4,
+  },
   label: { fontSize: 12, fontWeight: '700' },
   metaNote: { fontSize: 12, lineHeight: 17 },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },

@@ -1,4 +1,5 @@
 import {
+  AI_PROVIDER_FALLBACK_MODELS,
   AiProviderConfig,
   AiProviderId,
   DEFAULT_AI_PROVIDER_MODELS,
@@ -14,16 +15,56 @@ import {
   normalizeVolumeMl,
   stripAccentsAndNormalize,
 } from '../../utils/normalization';
+import {
+  computeKatalogoProxySignature,
+  deobfuscateSecret,
+} from '../../utils/secretObfuscator';
 import { buildVisionCatalogPrompt } from './VisionPromptBuilder';
 import { parseVisionCatalogResponse } from './VisionJsonParser';
 
+export const DEFAULT_VISION_PROXY_FUNCTION_PATH = '/functions/v1/vision-catalog-proxy';
+
 export function sanitizeApiKey(key?: string | null): string {
   if (!key || typeof key !== 'string') return '';
-  return key
+  return deobfuscateSecret(key)
     .replace(/^["'`]|["'`]$/g, '')
     .replace(/["'`]/g, '')
     .replace(/[\r\n\t]/g, '')
     .trim();
+}
+
+/**
+ * Valida chaves do Google Gemini no padrão OrdoCompanion:
+ * aceita chaves do Google AI Studio (`AIza...`), Vertex AI Express (`AQ....`) e valores ofuscados (`obf:v1:...`).
+ */
+export function validateGeminiApiKey(key?: string | null): boolean {
+  const clean = sanitizeApiKey(key);
+  if (!clean) return false;
+  return /^(?:AIza[A-Za-z0-9_-]{10,64}|AQ\.[A-Za-z0-9_.-]{15,120})$/.test(clean);
+}
+
+/**
+ * Resolve a URL completa da Edge Function `vision-catalog-proxy` a partir da URL do projeto Supabase.
+ */
+export function resolveSupabaseVisionProxyUrl(
+  explicitProxyUrl?: string,
+  supabaseProjectUrl?: string
+): string {
+  const direct = (explicitProxyUrl || '').trim().replace(/\/+$/, '');
+  if (direct) return direct;
+
+  const base = (supabaseProjectUrl || process.env.EXPO_PUBLIC_SUPABASE_URL || '')
+    .trim()
+    .replace(/\/rest\/v1\/?$/, '')
+    .replace(/\/+$/, '');
+  if (!base) return '';
+  return `${base}${DEFAULT_VISION_PROXY_FUNCTION_PATH}`;
+}
+
+export function canUseSupabaseVisionProxy(config: AiProviderConfig): boolean {
+  if (config.provider === 'offline' || config.provider === 'ollama') return false;
+  if (config.useSupabaseProxy === false) return false;
+  return Boolean(resolveSupabaseVisionProxyUrl(config.supabaseProxyUrl));
 }
 
 export function validateProviderConfig(config: AiProviderConfig): {
@@ -34,13 +75,23 @@ export function validateProviderConfig(config: AiProviderConfig): {
     return { ok: true };
   }
   const cleanKey = sanitizeApiKey(config.apiKey);
-  if (!cleanKey) {
-    return {
-      ok: false,
-      reason: `Chave de API não configurada para o provedor ${config.provider}.`,
-    };
+  if (cleanKey) {
+    if (config.provider === 'gemini' && !validateGeminiApiKey(cleanKey)) {
+      return {
+        ok: false,
+        reason:
+          'Formato de chave Gemini inválido. Use uma chave AIza... (AI Studio) ou AQ.... (Vertex AI).',
+      };
+    }
+    return { ok: true };
   }
-  return { ok: true };
+  if (canUseSupabaseVisionProxy(config)) {
+    return { ok: true };
+  }
+  return {
+    ok: false,
+    reason: `Configure o Proxy Seguro Supabase (padrão sem .env) ou informe sua chave pessoal de API para ${config.provider}.`,
+  };
 }
 
 /**
@@ -51,8 +102,9 @@ export function extractOfflineHeuristics(params: {
   template: CollectionTemplate;
   existingItems?: CatalogItem[];
   fileNameHint?: string;
+  fallbackReason?: string;
 }): VisionExtractionResult {
-  const { template, existingItems = [], fileNameHint = '' } = params;
+  const { template, existingItems = [], fileNameHint = '', fallbackReason } = params;
   const fields: Record<string, CustomFieldValue> = {};
   const tags: string[] = ['offline'];
 
@@ -131,10 +183,12 @@ export function extractOfflineHeuristics(params: {
     tags,
     confiancaIa: filledCount >= 2 ? 0.55 : 0.3,
     providerUsed: 'offline',
-    notes:
-      filledCount > 0
-        ? 'Extraído localmente via heurística offline; revise os campos antes de salvar.'
-        : 'Modo offline ativo: preencha os campos manualmente.',
+    fallbackUsed: Boolean(fallbackReason),
+    notes: fallbackReason
+      ? `Fallback offline ativado (${fallbackReason}). Revise os campos antes de salvar.`
+      : filledCount > 0
+      ? 'Extraído localmente via heurística offline; revise os campos antes de salvar.'
+      : 'Modo offline ativo: preencha os campos manualmente.',
   };
 }
 
@@ -163,6 +217,14 @@ export class VisionCatalogService {
 
     const validation = validateProviderConfig(config);
     if (!validation.ok) {
+      if (config.offlineFallback) {
+        return extractOfflineHeuristics({
+          template,
+          existingItems,
+          fileNameHint,
+          fallbackReason: validation.reason,
+        });
+      }
       throw new Error(validation.reason);
     }
 
@@ -174,11 +236,54 @@ export class VisionCatalogService {
     });
     const fetcher = params.fetchImpl || fetch;
     const model = config.model?.trim() || DEFAULT_AI_PROVIDER_MODELS[config.provider];
-    const apiKey = sanitizeApiKey(config.apiKey);
+    const personalApiKey = sanitizeApiKey(config.apiKey);
+    const proxyUrl = resolveSupabaseVisionProxyUrl(config.supabaseProxyUrl);
 
-    if (config.provider === 'gemini') {
-      return this.callGeminiVision({
-        apiKey,
+    try {
+      // Prioridade 1 (Padrão APK seguro): Proxy Supabase quando não há chave pessoal digitada
+      if (!personalApiKey && config.provider !== 'ollama' && canUseSupabaseVisionProxy(config)) {
+        return await this.callSupabaseVisionProxy({
+          proxyUrl,
+          supabaseAnonKey: config.supabaseAnonKey || process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY,
+          preferredProvider: config.provider,
+          model,
+          systemInstruction,
+          userPrompt,
+          imageBase64: cleanBase64,
+          mimeType,
+          template,
+          fetcher,
+        });
+      }
+
+      if (config.provider === 'gemini') {
+        return await this.callGeminiVision({
+          apiKey: personalApiKey,
+          model,
+          systemInstruction,
+          userPrompt,
+          imageBase64: cleanBase64,
+          mimeType,
+          template,
+          fetcher,
+        });
+      }
+
+      if (config.provider === 'ollama') {
+        return await this.callOllamaVision({
+          baseUrl: config.ollamaBaseUrl || 'http://localhost:11434',
+          model,
+          systemInstruction,
+          userPrompt,
+          imageBase64: cleanBase64,
+          template,
+          fetcher,
+        });
+      }
+
+      return await this.callOpenAiCompatibleVision({
+        provider: config.provider,
+        apiKey: personalApiKey,
         model,
         systemInstruction,
         userPrompt,
@@ -187,32 +292,251 @@ export class VisionCatalogService {
         template,
         fetcher,
       });
+    } catch (err) {
+      if (config.offlineFallback) {
+        return extractOfflineHeuristics({
+          template,
+          existingItems,
+          fileNameHint,
+          fallbackReason: err instanceof Error ? err.message : 'Falha de rede',
+        });
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Testa a conexão com o provedor ativo (Proxy Supabase, chave pessoal Gemini/Groq/OpenRouter ou Ollama).
+   */
+  public static async testConnection(
+    config: AiProviderConfig,
+    fetchImpl: typeof fetch = fetch
+  ): Promise<{ ok: boolean; message: string }> {
+    if (config.provider === 'offline') {
+      return {
+        ok: true,
+        message: 'Modo Offline pronto para uso local sem chave de API!',
+      };
     }
 
-    if (config.provider === 'ollama') {
-      return this.callOllamaVision({
-        baseUrl: config.ollamaBaseUrl || 'http://localhost:11434',
-        model,
-        systemInstruction,
-        userPrompt,
-        imageBase64: cleanBase64,
-        template,
-        fetcher,
-      });
+    const validation = validateProviderConfig(config);
+    if (!validation.ok) {
+      return { ok: false, message: validation.reason || 'Configuração de IA incompleta.' };
     }
 
-    // OpenRouter e Groq compartilham o protocolo OpenAI Chat Completions Multimodal
-    return this.callOpenAiCompatibleVision({
-      provider: config.provider,
-      apiKey,
-      model,
-      systemInstruction,
-      userPrompt,
-      imageBase64: cleanBase64,
-      mimeType,
-      template,
-      fetcher,
+    const personalKey = sanitizeApiKey(config.apiKey);
+    const proxyUrl = resolveSupabaseVisionProxyUrl(config.supabaseProxyUrl);
+
+    try {
+      if (!personalKey && config.provider !== 'ollama' && canUseSupabaseVisionProxy(config)) {
+        const ts = new Date().toISOString();
+        const sig = computeKatalogoProxySignature(ts, config.provider, 'ping');
+        const anon = (config.supabaseAnonKey || process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '').trim();
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          'X-Katalogo-Timestamp': ts,
+          'X-Katalogo-Signature': sig,
+        };
+        if (anon) {
+          headers.apikey = anon;
+          headers.Authorization = `Bearer ${anon}`;
+        }
+
+        const res = await fetchImpl(proxyUrl, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            preferredProvider: config.provider,
+            model: config.model?.trim() || DEFAULT_AI_PROVIDER_MODELS[config.provider],
+            userPrompt: 'Responda apenas: OK',
+            testOnly: true,
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          providerUsed?: string;
+          modelUsed?: string;
+          fallbackUsed?: boolean;
+          error?: string;
+        };
+        if (!res.ok || !data.ok) {
+          return {
+            ok: false,
+            message: data.error || `Proxy Supabase retornou HTTP ${res.status}.`,
+          };
+        }
+        const fbNote = data.fallbackUsed ? ' [Fallback automático acionado]' : '';
+        return {
+          ok: true,
+          message: `Proxy Supabase validado! Provedor: ${data.providerUsed} (${data.modelUsed})${fbNote}.`,
+        };
+      }
+
+      if (config.provider === 'ollama') {
+        const cleanBase = (config.ollamaBaseUrl || 'http://localhost:11434').replace(/\/+$/, '');
+        const res = await fetchImpl(`${cleanBase}/api/tags`);
+        if (!res.ok) {
+          return { ok: false, message: `Ollama respondeu HTTP ${res.status} em ${cleanBase}.` };
+        }
+        return { ok: true, message: `Ollama local conectado com sucesso em ${cleanBase}!` };
+      }
+
+      if (config.provider === 'gemini') {
+        const modelsToTry = Array.from(
+          new Set([config.model?.trim() || '', ...AI_PROVIDER_FALLBACK_MODELS.gemini].filter(Boolean))
+        );
+        const isVertexKey = personalKey.startsWith('AQ.');
+        let lastErr = 'Falha ao conectar ao Gemini.';
+
+        for (const model of modelsToTry) {
+          const urls = isVertexKey
+            ? [
+                `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(
+                  model
+                )}:generateContent?key=${encodeURIComponent(personalKey)}`,
+                `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+                  model
+                )}:generateContent?key=${encodeURIComponent(personalKey)}`,
+              ]
+            : [
+                `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+                  model
+                )}:generateContent?key=${encodeURIComponent(personalKey)}`,
+              ];
+
+          for (const url of urls) {
+            const res = await fetchImpl(url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{ role: 'user', parts: [{ text: 'Responda apenas: OK' }] }],
+                generationConfig: { maxOutputTokens: 10 },
+              }),
+            });
+            if (res.ok) {
+              return {
+                ok: true,
+                message: `Gemini conectado com sucesso (${model})!`,
+              };
+            }
+            const errTxt = await res.text().catch(() => '');
+            lastErr = `Gemini HTTP ${res.status}: ${errTxt.slice(0, 140)}`;
+            if (res.status === 429 || res.status === 503 || res.status === 404) break;
+          }
+        }
+        return { ok: false, message: lastErr };
+      }
+
+      // Groq ou OpenRouter
+      const endpoint =
+        config.provider === 'groq'
+          ? 'https://api.groq.com/openai/v1/chat/completions'
+          : 'https://openrouter.ai/api/v1/chat/completions';
+      const fallbackModels = AI_PROVIDER_FALLBACK_MODELS[config.provider];
+      const modelsToTry = Array.from(
+        new Set([config.model?.trim() || '', ...fallbackModels].filter(Boolean))
+      );
+
+      let lastErr = `Erro ao conectar a ${config.provider}.`;
+      for (const model of modelsToTry) {
+        const res = await fetchImpl(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${personalKey}`,
+            ...(config.provider === 'openrouter' ? { 'X-Title': 'Katalogo Vision' } : {}),
+          },
+          body: JSON.stringify({
+            model,
+            messages: [{ role: 'user', content: 'OK' }],
+            max_tokens: 5,
+          }),
+        });
+        if (res.ok) {
+          return {
+            ok: true,
+            message: `${config.provider.toUpperCase()} validado com sucesso (${model})!`,
+          };
+        }
+        const errTxt = await res.text().catch(() => '');
+        lastErr = `${config.provider} HTTP ${res.status}: ${errTxt.slice(0, 140)}`;
+        if (res.status === 401) break;
+      }
+      return { ok: false, message: lastErr };
+    } catch (err) {
+      return {
+        ok: false,
+        message: err instanceof Error ? err.message : 'Falha de rede ao testar IA.',
+      };
+    }
+  }
+
+  private static async callSupabaseVisionProxy(params: {
+    proxyUrl: string;
+    supabaseAnonKey?: string;
+    preferredProvider: Exclude<AiProviderId, 'ollama' | 'offline'>;
+    model: string;
+    systemInstruction: string;
+    userPrompt: string;
+    imageBase64: string;
+    mimeType: string;
+    template: CollectionTemplate;
+    fetcher: typeof fetch;
+  }): Promise<VisionExtractionResult> {
+    const timestampIso = new Date().toISOString();
+    const signature = computeKatalogoProxySignature(
+      timestampIso,
+      params.preferredProvider,
+      params.imageBase64 || 'empty'
+    );
+    const anonKey = (params.supabaseAnonKey || '').trim();
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-Katalogo-Timestamp': timestampIso,
+      'X-Katalogo-Signature': signature,
+    };
+    if (anonKey) {
+      headers.apikey = anonKey;
+      headers.Authorization = `Bearer ${anonKey}`;
+    }
+
+    const response = await params.fetcher(params.proxyUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        preferredProvider: params.preferredProvider,
+        model: params.model,
+        systemInstruction: params.systemInstruction,
+        userPrompt: params.userPrompt,
+        imageBase64: params.imageBase64,
+        mimeType: params.mimeType,
+      }),
     });
+
+    const data = (await response.json().catch(() => ({}))) as {
+      ok?: boolean;
+      providerUsed?: AiProviderId;
+      modelUsed?: string;
+      fallbackUsed?: boolean;
+      rawText?: string;
+      error?: string;
+    };
+
+    if (!response.ok || !data.ok || !data.rawText) {
+      throw new Error(
+        data.error || `Supabase Vision Proxy HTTP ${response.status}`
+      );
+    }
+
+    const providerUsed = data.providerUsed || params.preferredProvider;
+    const parsed = parseVisionCatalogResponse(data.rawText, params.template, providerUsed);
+    return {
+      ...parsed,
+      modelUsed: data.modelUsed,
+      fallbackUsed: Boolean(data.fallbackUsed),
+      usedSupabaseProxy: true,
+    };
   }
 
   private static async callGeminiVision(params: {
@@ -225,48 +549,81 @@ export class VisionCatalogService {
     template: CollectionTemplate;
     fetcher: typeof fetch;
   }): Promise<VisionExtractionResult> {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      params.model
-    )}:generateContent?key=${encodeURIComponent(params.apiKey)}`;
+    const modelsToTry = Array.from(
+      new Set([params.model, ...AI_PROVIDER_FALLBACK_MODELS.gemini].filter(Boolean))
+    );
+    const isVertexStyleKey = params.apiKey.startsWith('AQ.');
+    let lastError = 'Gemini Vision indisponível.';
 
-    const response = await params.fetcher(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: params.systemInstruction }],
-        },
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              { text: params.userPrompt },
-              {
-                inline_data: {
-                  mime_type: params.mimeType,
-                  data: params.imageBase64,
-                },
+    const body = JSON.stringify({
+      systemInstruction: {
+        parts: [{ text: params.systemInstruction }],
+      },
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { text: params.userPrompt },
+            {
+              inline_data: {
+                mime_type: params.mimeType,
+                data: params.imageBase64,
               },
-            ],
-          },
-        ],
-        generationConfig: {
-          temperature: 0.1,
-          responseMimeType: 'application/json',
+            },
+          ],
         },
-      }),
+      ],
+      generationConfig: {
+        temperature: 0.1,
+        responseMimeType: 'application/json',
+      },
     });
 
-    if (!response.ok) {
-      const errText = await response.text().catch(() => '');
-      throw new Error(`Gemini Vision HTTP ${response.status}: ${errText.slice(0, 180)}`);
+    for (const currentModel of modelsToTry) {
+      const endpoints = isVertexStyleKey
+        ? [
+            `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(
+              currentModel
+            )}:generateContent?key=${encodeURIComponent(params.apiKey)}`,
+            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+              currentModel
+            )}:generateContent?key=${encodeURIComponent(params.apiKey)}`,
+          ]
+        : [
+            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+              currentModel
+            )}:generateContent?key=${encodeURIComponent(params.apiKey)}`,
+          ];
+
+      for (const endpoint of endpoints) {
+        const response = await params.fetcher(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body,
+        });
+
+        if (response.ok) {
+          const data = (await response.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+          const parsed = parseVisionCatalogResponse(rawText, params.template, 'gemini');
+          return {
+            ...parsed,
+            modelUsed: currentModel,
+            fallbackUsed: currentModel !== params.model,
+          };
+        }
+
+        const errText = await response.text().catch(() => '');
+        lastError = `Gemini Vision HTTP ${response.status}: ${errText.slice(0, 180)}`;
+        if (response.status === 429 || response.status === 503 || response.status === 404) {
+          break; // tenta próximo modelo de fallback
+        }
+      }
     }
 
-    const data = (await response.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-    };
-    const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    return parseVisionCatalogResponse(rawText, params.template, 'gemini');
+    throw new Error(lastError);
   }
 
   private static async callOpenAiCompatibleVision(params: {
@@ -285,6 +642,10 @@ export class VisionCatalogService {
         ? 'https://api.groq.com/openai/v1/chat/completions'
         : 'https://openrouter.ai/api/v1/chat/completions';
 
+    const modelsToTry = Array.from(
+      new Set([params.model, ...AI_PROVIDER_FALLBACK_MODELS[params.provider]].filter(Boolean))
+    );
+
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${params.apiKey}`,
@@ -293,40 +654,57 @@ export class VisionCatalogService {
       headers['X-Title'] = 'Katalogo Vision';
     }
 
-    const response = await params.fetcher(url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        model: params.model,
-        temperature: 0.1,
-        messages: [
-          { role: 'system', content: params.systemInstruction },
-          {
-            role: 'user',
-            content: [
-              { type: 'text', text: params.userPrompt },
-              {
-                type: 'image_url',
-                image_url: {
-                  url: `data:${params.mimeType};base64,${params.imageBase64}`,
-                },
-              },
-            ],
-          },
-        ],
-      }),
-    });
+    let lastError = `${params.provider} Vision indisponível.`;
 
-    if (!response.ok) {
+    for (const currentModel of modelsToTry) {
+      const response = await params.fetcher(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: currentModel,
+          temperature: 0.1,
+          messages: [
+            { role: 'system', content: params.systemInstruction },
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: params.userPrompt },
+                {
+                  type: 'image_url',
+                  image_url: {
+                    url: `data:${params.mimeType};base64,${params.imageBase64}`,
+                  },
+                },
+              ],
+            },
+          ],
+        }),
+      });
+
+      if (response.ok) {
+        const data = (await response.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        const rawText = data.choices?.[0]?.message?.content || '';
+        const parsed = parseVisionCatalogResponse(rawText, params.template, params.provider);
+        return {
+          ...parsed,
+          modelUsed: currentModel,
+          fallbackUsed: currentModel !== params.model,
+        };
+      }
+
       const errText = await response.text().catch(() => '');
-      throw new Error(`${params.provider} Vision HTTP ${response.status}: ${errText.slice(0, 180)}`);
+      lastError = `${params.provider} Vision HTTP ${response.status}: ${errText.slice(0, 180)}`;
+      if (response.status === 401) {
+        throw new Error(lastError);
+      }
+      if (response.status === 429 || response.status === 503 || response.status === 404) {
+        continue;
+      }
     }
 
-    const data = (await response.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    const rawText = data.choices?.[0]?.message?.content || '';
-    return parseVisionCatalogResponse(rawText, params.template, params.provider);
+    throw new Error(lastError);
   }
 
   private static async callOllamaVision(params: {
@@ -364,6 +742,10 @@ export class VisionCatalogService {
 
     const data = (await response.json()) as { message?: { content?: string } };
     const rawText = data.message?.content || '';
-    return parseVisionCatalogResponse(rawText, params.template, 'ollama');
+    const parsed = parseVisionCatalogResponse(rawText, params.template, 'ollama');
+    return {
+      ...parsed,
+      modelUsed: params.model,
+    };
   }
 }
