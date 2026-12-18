@@ -12,6 +12,34 @@ Registro das alterações prontas para commit no padrão **Conventional Commits*
 
 ## 📜 Histórico de Commits Recentes
 
+### ✅ 7. Automação de Release, Build/Upload de APK e Deploy Web/PWA (Padrão OrdoCompanion):
+- **Título**: `feat(release,android,pwa): replica esteira automatica de release, APK GitHub e deploy Web do OrdoCompanion`
+- **Descrição**:
+  - Cria `scripts/create_release.js` (`npm run release`), `scripts/build_and_upload_apk.js` (`npm run build:apk`) e `scripts/build_web_pc.js` (`npm run build:pc` / `npm run deploy:web`)
+  - Cria workflow `.github/workflows/release-apk.yml` e páginas estáticas de callback OAuth Web `public/oauthredirect.html` e `public/oauthredirect/index.html`
+  - Atualiza `eas.json` (`production` gerando `.apk` + variáveis públicas do Supabase sem chaves secretas de IA) e scripts do `package.json`
+
+### ✅ 6. Proxy Seguro de IA Vision no Supabase + Cadeia de Fallback & Roteiro Manual (Padrão OrdoCompanion):
+- **Título**: `feat(vision,sync,ui,tests,docs): adiciona proxy seguro Supabase de IA Vision com fallback e roteiro`
+- **Descrição**:
+  - Cria `supabase/functions/vision-catalog-proxy/index.ts` e `src/utils/secretObfuscator.ts` mantendo chaves secretas de IA apenas nos Secrets do Supabase (sem `.env` no APK), com fallback automático multi-modelo e multi-provedor (Gemini `AIza`/`AQ.` → OpenRouter Vision `:free` → Groq)
+  - Atualiza `VisionCatalogService`, `src/types/ai.ts`, `AppContext`, `app.json` e `SettingsScreen` com uso padrão do Proxy Supabase, `offlineFallback` automático e botão *Testar Conexão IA Vision*
+  - Salva o roteiro completo para retomada posterior em `docs/ROTEIRO_PENDENTE.md` e expande `tests/visionCatalog.test.ts` (32/32 testes verdes)
+
+### ✅ 5. Sessão Persistente de Longa Duração no Google OAuth (`refresh_token` + Renovação Silenciosa):
+- **Título**: `feat(sync,ui,tests): garante sessao Google OAuth persistente com refresh_token e renovacao silenciosa`
+- **Descrição**:
+  - Atualiza `GoogleAuthService` para solicitar `access_type=offline` + `prompt=consent`, persistir `refresh_token`/`expiresAt`/`userEmail`, renovar proativamente 3 min antes de expirar e usar fallback silencioso `prompt=none` + `login_hint` na Web
+  - Integra `googleAuthSession`, renovação em background na inicialização e retry automático em HTTP `401` no `AppContext`
+  - Expande `tests/setup.ts` e `tests/driveAndSupabaseSync.test.ts`
+
+### ✅ 4. Sistema Extensível de Visuais (Temas Claro & Escuro):
+- **Título**: `feat(theme,ui,tests,docs): cria sistema extensivel de visuais com modo claro e escuro`
+- **Descrição**:
+  - Cria contratos e factory `defineThemePreset` em `src/theme/types.ts` e `src/theme/createThemePreset.ts` garantindo obrigatoriamente modo `dark` e `light` e tokens visuais de borda/raio
+  - Adiciona 7 visuais duais em `src/theme/presets/` e guia `src/theme/README.md`
+  - Atualiza `ThemeContext`, `themes.ts`, `ThemeAppearanceSelector`, `SettingsScreen`, `ShelfScreen`, `CatalogItemCard`, `CollectorShareCard`, `DuplicateAlertBanner` e adiciona `tests/themeSystem.test.tsx`
+
 ### ✅ 3. Identidade Visual da Marca na Prateleira e Card Exportável:
 - **Título**: `feat(ui,pwa): atualiza identidade visual da marca e aplica logo na prateleira e card`
 - **Descrição**:

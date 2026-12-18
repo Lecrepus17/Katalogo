@@ -15,9 +15,11 @@
     "test:sync": "tsx --test tests/smartMerge.test.ts tests/repository.test.ts tests/imageStorage.test.ts tests/zipBackup.test.ts tests/driveAndSupabaseSync.test.ts",
     "test:front": "tsx --test tests/*.test.tsx",
     "test:all": "npm run typecheck && npm run test",
-    "build:web": "npx expo export -p web",
-    "build:pc": "npx expo export -p web",
-    "build:apk": "npx eas build -p android --profile preview",
+    "release": "node scripts/create_release.js",
+    "build:apk": "node scripts/build_and_upload_apk.js",
+    "build:web": "node scripts/build_web_pc.js",
+    "build:pc": "node scripts/build_web_pc.js",
+    "deploy:web": "node scripts/build_web_pc.js --deploy",
     "assets:brand": "node scripts/generate_brand_assets.js"
   },
   "dependencies": {
