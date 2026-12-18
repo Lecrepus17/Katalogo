@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Image,
   ScrollView,
   StyleSheet,
   Text,
@@ -16,6 +17,8 @@ import { useApp } from '../../context/AppContext';
 import { useTheme } from '../../theme';
 import { FacetOptionCount, ItemStatus } from '../../types/collection';
 import { stripAccentsAndNormalize } from '../../utils/normalization';
+
+const KATALOGO_LOGO = require('../../../assets/icon.png');
 
 export default function ShelfScreen() {
   const router = useRouter();
@@ -109,13 +112,21 @@ export default function ShelfScreen() {
         <View style={styles.innerContainer}>
           {/* Header com troca rápida de coleção e tema Mercado/Vitrine */}
           <View style={styles.headerRow}>
-            <View style={styles.titleBlock}>
-              <Text style={[styles.eyebrow, { color: colors.primary }]}>
-                KATALOGO • {activeTemplate.shortLabel.toUpperCase()}
-              </Text>
-              <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
-                {activeCollection.name}
-              </Text>
+            <View style={styles.brandHeaderLeft}>
+              <Image
+                testID="katalogo-brand-logo"
+                source={KATALOGO_LOGO}
+                style={[styles.brandLogo, { borderColor: colors.border }]}
+                resizeMode="cover"
+              />
+              <View style={styles.titleBlock}>
+                <Text style={[styles.eyebrow, { color: colors.primary }]}>
+                  KATALOGO • {activeTemplate.shortLabel.toUpperCase()}
+                </Text>
+                <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
+                  {activeCollection.name}
+                </Text>
+              </View>
             </View>
 
             <View style={styles.headerActions}>
@@ -399,9 +410,22 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 10,
   },
+  brandHeaderLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  brandLogo: {
+    width: 40,
+    height: 40,
+    borderRadius: 11,
+    borderWidth: 1,
+  },
   titleBlock: {
     flex: 1,
     gap: 2,
+    minWidth: 0,
   },
   eyebrow: {
     fontSize: 11,

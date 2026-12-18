@@ -4,6 +4,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { CatalogItem, Collection, CollectionTemplate } from '../types/collection';
 import { STATUS_LABELS } from './CatalogItemCard';
 
+const KATALOGO_LOGO = require('../../assets/icon.png');
+
 interface CollectorShareCardProps {
   item: CatalogItem;
   collection: Collection;
@@ -24,7 +26,10 @@ export const CollectorShareCard = React.forwardRef<
     return (
       <View ref={ref} collapsable={false} style={[styles.card, { borderColor: accent }]}>
         <View style={styles.topRow}>
-          <Text style={[styles.brandTag, { color: accent }]}>KATALOGO • {collection.name}</Text>
+          <View style={styles.brandRow}>
+            <Image source={KATALOGO_LOGO} style={styles.brandLogo} resizeMode="cover" />
+            <Text style={[styles.brandTag, { color: accent }]}>KATALOGO • {collection.name}</Text>
+          </View>
           <Text style={styles.statusTag}>{STATUS_LABELS[item.status]}</Text>
         </View>
 
@@ -73,6 +78,17 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: 8,
+  },
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+  },
+  brandLogo: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
   },
   brandTag: {
     fontSize: 11,
