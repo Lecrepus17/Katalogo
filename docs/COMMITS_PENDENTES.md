@@ -12,6 +12,12 @@ Registro das alterações prontas para commit no padrão **Conventional Commits*
 
 ## 📜 Histórico de Commits Recentes
 
+### ✅ Preparação da Release v0.4.0 (versionCode 4):
+```bash
+git add package.json app.json version.json docs/RELEASE_NOTES.md docs/HISTORICO_RELEASES.md docs/ATUALIZACOES_PENDENTES.md docs/COMMITS_PENDENTES.md
+git commit -m "chore(release): prepara versao v0.4.0 (versionCode 4)"
+git tag v0.4.0
+```
 ### ✅ 8. Blindagem APK Android, performance 170+ fotos, imagens sem corte, IA Vision, Modal de Atualização e UX (pré-v0.4.0):
 - **Título**: `feat(android,perf,media,vision,ui,tests,docs): prepara APK Android com modal de atualizacao, foto IA no mercado, CSV, ErrorBoundary e acoes em lote`
 - **Descrição**:
