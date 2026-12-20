@@ -17,6 +17,70 @@ const { spawnSync } = require('child_process');
 
 const rootDir = path.resolve(__dirname, '..');
 
+function injectPwaHtmlEnhancements(distDir) {
+  const indexPath = path.join(distDir, 'index.html');
+  if (!fs.existsSync(indexPath)) return;
+
+  let html = fs.readFileSync(indexPath, 'utf8');
+  html = html.replace(
+    '<title>Katalogo</title>',
+    '<title>Katalogo — Catalogador Inteligente de Coleções</title>'
+  );
+
+  const needsManifest = !html.includes('/manifest.json');
+  const needsPromptListener = !html.includes('beforeinstallprompt');
+  const needsServiceWorker = !html.includes('/sw.js');
+
+  if (needsManifest || needsPromptListener || needsServiceWorker) {
+    const pwaHeadBlock = [
+      '  <meta name="application-name" content="Katalogo" />',
+      '  <meta name="mobile-web-app-capable" content="yes" />',
+      '  <meta name="apple-mobile-web-app-capable" content="yes" />',
+      '  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />',
+      '  <link rel="manifest" href="/manifest.json" />',
+      '  <link rel="icon" type="image/png" sizes="192x192" href="/favicon.png" />',
+      '  <link rel="apple-touch-icon" href="/icon-512.png" />',
+      '  <script>',
+      '    (function () {',
+      "      if (typeof window === 'undefined') return;",
+      '      window.__katalogoDeferredPwaPrompt = window.__katalogoDeferredPwaPrompt || null;',
+      "      window.addEventListener('beforeinstallprompt', function (event) {",
+      '        event.preventDefault();',
+      '        window.__katalogoDeferredPwaPrompt = event;',
+      '      });',
+      "      window.addEventListener('appinstalled', function () {",
+      '        window.__katalogoDeferredPwaPrompt = null;',
+      '      });',
+      '      if (',
+      "        typeof navigator !== 'undefined' &&",
+      "        'serviceWorker' in navigator &&",
+      "        (window.location.protocol === 'http:' || window.location.protocol === 'https:')",
+      '      ) {',
+      "        window.addEventListener('load', function () {",
+      "          navigator.serviceWorker.register('/sw.js').catch(function () {});",
+      '        });',
+      '      }',
+      '    })();',
+      '  </script>',
+      '  <style>',
+      '    html, body, #root {',
+      '      height: 100%;',
+      '      width: 100%;',
+      '      margin: 0;',
+      '      padding: 0;',
+      '      background-color: #0B0F17;',
+      '    }',
+      '  </style>',
+    ].join('\n');
+
+    if (html.includes('</head>')) {
+      html = html.replace('</head>', `${pwaHeadBlock}\n</head>`);
+    }
+  }
+
+  fs.writeFileSync(indexPath, html, 'utf8');
+}
+
 function verifyWebDistArtifacts(distDir) {
   const requiredFiles = [
     'index.html',
@@ -167,6 +231,8 @@ function runCli() {
     process.exit(exportRes.status || 1);
   }
 
+  injectPwaHtmlEnhancements(distDir);
+
   const verification = verifyWebDistArtifacts(distDir);
   if (!verification.ok) {
     if (verification.missing.length > 0) {
@@ -204,5 +270,6 @@ if (require.main === module) {
 }
 
 module.exports = {
+  injectPwaHtmlEnhancements,
   verifyWebDistArtifacts,
 };

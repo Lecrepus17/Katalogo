@@ -12,6 +12,12 @@ Registro das alterações prontas para commit no padrão **Conventional Commits*
 
 ## 📜 Histórico de Commits Recentes
 
+### ✅ 9. Correção de injeção PWA no build Web/PC (`output: "single"`):
+- **Título**: `fix(pwa): injeta metadados PWA e service worker no dist/index.html no modo single`
+- **Descrição**:
+  - Adiciona `injectPwaHtmlEnhancements(distDir)` em `scripts/build_web_pc.js` para garantir `/manifest.json`, ícones, `beforeinstallprompt`, registro de `/sw.js` e fundo `#0B0F17` em `dist/index.html`
+  - Publicação Web/PWA validada no EAS Hosting (`https://katalogo.expo.app`)
+
 ### ✅ Preparação da Release v0.4.0 (versionCode 4):
 ```bash
 git add package.json app.json version.json docs/RELEASE_NOTES.md docs/HISTORICO_RELEASES.md docs/ATUALIZACOES_PENDENTES.md docs/COMMITS_PENDENTES.md
