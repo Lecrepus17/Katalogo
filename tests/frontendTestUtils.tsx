@@ -12,6 +12,7 @@ export interface RenderResult {
   getByText: (text: string | RegExp) => HTMLElement;
   queryByText: (text: string | RegExp) => HTMLElement | null;
   getByTestId: (testId: string) => HTMLElement;
+  queryByTestId: (testId: string) => HTMLElement | null;
   getByPlaceholder: (placeholder: string | RegExp) => HTMLInputElement;
   firePress: (el: HTMLElement) => Promise<void>;
   fireChangeText: (el: HTMLElement, text: string) => Promise<void>;
@@ -58,7 +59,8 @@ export async function renderWithProviders(
   });
 
   const queryByText = (text: string | RegExp): HTMLElement | null => {
-    const all = container.querySelectorAll('*');
+    const searchRoot = (typeof document !== 'undefined' && document.body) || container;
+    const all = searchRoot.querySelectorAll('*');
     for (let i = 0; i < all.length; i++) {
       const node = all[i] as HTMLElement;
       const content = node.textContent ?? '';
@@ -83,8 +85,17 @@ export async function renderWithProviders(
     return el;
   };
 
+  const queryByTestId = (testId: string): HTMLElement | null => {
+    const inContainer = container.querySelector(`[data-testid="${testId}"]`) as HTMLElement | null;
+    if (inContainer) return inContainer;
+    if (typeof document !== 'undefined' && document.body) {
+      return document.body.querySelector(`[data-testid="${testId}"]`) as HTMLElement | null;
+    }
+    return null;
+  };
+
   const getByTestId = (testId: string): HTMLElement => {
-    const el = container.querySelector(`[data-testid="${testId}"]`) as HTMLElement | null;
+    const el = queryByTestId(testId);
     if (!el) {
       throw new Error(`testID "${testId}" não encontrado no DOM.`);
     }
@@ -129,6 +140,7 @@ export async function renderWithProviders(
     getByText,
     queryByText,
     getByTestId,
+    queryByTestId,
     getByPlaceholder,
     firePress,
     fireChangeText,

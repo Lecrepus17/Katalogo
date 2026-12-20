@@ -15,15 +15,23 @@ interface CatalogItemCardProps {
   item: CatalogItem;
   template: CollectionTemplate;
   onPress?: () => void;
+  onLongPress?: () => void;
   compact?: boolean;
+  layout?: 'grid' | 'list';
+  selectionMode?: boolean;
+  selected?: boolean;
   testID?: string;
 }
 
-export function CatalogItemCard({
+function CatalogItemCardBase({
   item,
   template,
   onPress,
+  onLongPress,
   compact = false,
+  layout = 'grid',
+  selectionMode = false,
+  selected = false,
   testID,
 }: CatalogItemCardProps) {
   const { colors, tokens } = useTheme();
@@ -68,20 +76,101 @@ export function CatalogItemCard({
     subtitleParts.push(Array.isArray(val) ? val.join(', ') : String(val));
   }
 
+  if (layout === 'list') {
+    return (
+      <TouchableOpacity
+        testID={testID}
+        activeOpacity={0.82}
+        onPress={onPress}
+        onLongPress={onLongPress}
+        disabled={!onPress && !onLongPress}
+        style={[
+          styles.listCard,
+          {
+            backgroundColor: selected ? colors.primarySoft : colors.surface,
+            borderColor: selected ? colors.primary : colors.border,
+            borderRadius: tokens.cardRadius,
+            borderWidth: selected ? Math.max(2, tokens.borderWidth) : tokens.borderWidth,
+          },
+        ]}
+      >
+        {selectionMode ? (
+          <View
+            style={[
+              styles.selectionBadgeList,
+              {
+                backgroundColor: selected ? colors.primary : colors.surfaceElevated,
+                borderColor: selected ? colors.primary : colors.border,
+              },
+            ]}
+          >
+            <Ionicons
+              name={selected ? 'checkmark' : 'ellipse-outline'}
+              size={14}
+              color={selected ? colors.primaryText : colors.textMuted}
+            />
+          </View>
+        ) : null}
+
+        <View style={[styles.listThumbWrap, { backgroundColor: colors.surfaceElevated }]}>
+          {thumbUri ? (
+            <Image source={{ uri: thumbUri }} style={styles.image} resizeMode="contain" />
+          ) : (
+            <Ionicons name={template.icon as any} size={22} color={colors.textMuted} />
+          )}
+        </View>
+
+        <View style={styles.listBody}>
+          <View style={styles.listTopRow}>
+            <View style={[styles.statusPill, { backgroundColor: statusBg }]}>
+              <Text style={[styles.statusText, { color: statusColor }]} numberOfLines={1}>
+                {STATUS_LABELS[item.status]}
+              </Text>
+            </View>
+            {volume ? (
+              <Text style={[styles.listVolume, { color: colors.primary }]}>
+                {String(volume)} mL
+              </Text>
+            ) : null}
+            {item.acquisition?.notaPessoal ? (
+              <View style={styles.ratingRowInline}>
+                <Ionicons name="star" size={11} color={colors.accent} />
+                <Text style={[styles.ratingText, { color: colors.textSecondary }]}>
+                  {item.acquisition.notaPessoal}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+
+          <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
+            {item.displayTitle}
+          </Text>
+
+          {subtitleParts.length > 0 ? (
+            <Text style={[styles.subtitle, { color: colors.textMuted }]} numberOfLines={1}>
+              {subtitleParts.join(' • ')}
+            </Text>
+          ) : null}
+        </View>
+      </TouchableOpacity>
+    );
+  }
+
   return (
     <TouchableOpacity
       testID={testID}
       activeOpacity={0.82}
       onPress={onPress}
-      disabled={!onPress}
+      onLongPress={onLongPress}
+      disabled={!onPress && !onLongPress}
       style={[
         styles.card,
         compact && styles.cardCompact,
         {
-          backgroundColor: colors.surface,
-          borderColor: colors.border,
+          backgroundColor: selected ? colors.primarySoft : colors.surface,
+          borderColor: selected ? colors.primary : colors.border,
           borderRadius: tokens.cardRadius,
-          borderWidth: tokens.borderWidth,
+          borderWidth: selected ? Math.max(2, tokens.borderWidth) : tokens.borderWidth,
         },
       ]}
     >
@@ -93,13 +182,31 @@ export function CatalogItemCard({
         ]}
       >
         {thumbUri ? (
-          <Image source={{ uri: thumbUri }} style={styles.image} resizeMode="cover" />
+          <Image source={{ uri: thumbUri }} style={styles.image} resizeMode="contain" />
         ) : (
           <View style={styles.placeholderWrap}>
             <Ionicons name={template.icon as any} size={compact ? 28 : 36} color={colors.textMuted} />
             <Text style={[styles.placeholderLabel, { color: colors.textMuted }]}>Sem foto</Text>
           </View>
         )}
+
+        {selectionMode ? (
+          <View
+            style={[
+              styles.selectionBadgeGrid,
+              {
+                backgroundColor: selected ? colors.primary : 'rgba(15, 23, 42, 0.72)',
+                borderColor: selected ? colors.primary : '#E2E8F0',
+              },
+            ]}
+          >
+            <Ionicons
+              name={selected ? 'checkmark' : 'ellipse-outline'}
+              size={14}
+              color={selected ? colors.primaryText : '#F8FAFC'}
+            />
+          </View>
+        ) : null}
 
         {volume ? (
           <View style={[styles.volumeBadge, { backgroundColor: colors.background }]}>
@@ -138,6 +245,8 @@ export function CatalogItemCard({
   );
 }
 
+export const CatalogItemCard = React.memo(CatalogItemCardBase);
+
 const styles = StyleSheet.create({
   card: {
     borderRadius: 14,
@@ -148,14 +257,17 @@ const styles = StyleSheet.create({
     width: 170,
   },
   mediaWrap: {
-    height: 150,
+    aspectRatio: 3 / 4,
     width: '100%',
+    padding: 4,
     position: 'relative',
     justifyContent: 'center',
     alignItems: 'center',
   },
   mediaWrapCompact: {
-    height: 108,
+    height: 150,
+    aspectRatio: undefined,
+    padding: 4,
   },
   image: {
     width: '100%',
@@ -214,5 +326,60 @@ const styles = StyleSheet.create({
   ratingText: {
     fontSize: 11,
     fontWeight: '700',
+  },
+  listCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 8,
+    gap: 10,
+    width: '100%',
+  },
+  listThumbWrap: {
+    width: 56,
+    height: 74,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    padding: 2,
+  },
+  listBody: {
+    flex: 1,
+    minWidth: 0,
+    gap: 4,
+  },
+  listTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  listVolume: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  ratingRowInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  selectionBadgeGrid: {
+    position: 'absolute',
+    top: 8,
+    left: 8,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  selectionBadgeList: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

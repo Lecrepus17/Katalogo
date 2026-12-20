@@ -18,9 +18,17 @@ import { offlineRepository } from '../repositories/OfflineCollectionRepository';
 import { BatchImportQueue } from '../services/ai/BatchImportQueue';
 import { resolveSupabaseVisionProxyUrl } from '../services/ai/VisionCatalogService';
 import {
+  cleanupOrphanedMediaFiles,
+  CleanupOrphanedMediaResult,
+  getLocalMediaStorageStats,
+  LocalMediaStorageStats,
   readStoredMediaBase64,
   storeRestoredMediaBase64,
 } from '../services/media/ImageStorageService';
+import {
+  appUpdateService,
+  UpdateCheckResult,
+} from '../services/sync/AppUpdateService';
 import {
   exportFullZipBackup,
   importFullZipBackup,
@@ -46,6 +54,7 @@ import {
   CollectionStats,
   CollectionTemplate,
   ItemMediaAsset,
+  ItemStatus,
 } from '../types/collection';
 import { buildItemDisplayTitle, buildItemSearchTokens } from '../utils/normalization';
 
@@ -53,11 +62,45 @@ const AI_CONFIG_KEY = '@katalogo:ai_config_v1';
 const GOOGLE_CLIENT_ID_KEY = '@katalogo:google_client_id_v1';
 const GOOGLE_AUTH_META_KEY = '@katalogo:google_auth_meta_v1';
 const SUPABASE_CONFIG_KEY = '@katalogo:supabase_config_v1';
+const BATCH_QUEUE_KEY = '@katalogo:batch_queue_v1';
+const BACKUP_HEALTH_KEY = '@katalogo:backup_health_v1';
+const AUTO_SYNC_DRIVE_KEY = '@katalogo:auto_sync_drive_v1';
+
+export type BackupMethod = 'zip' | 'json' | 'drive' | 'supabase';
+
+export interface BackupHealthInfo {
+  lastBackupAt: string | null;
+  lastBackupMethod: BackupMethod | null;
+  lastBackupItemCount: number;
+  itemsChangedSinceBackup: number;
+  daysSinceLastBackup: number | null;
+}
+
+export interface PendingShelfFilter {
+  facetKey: string;
+  value: string;
+}
+
+const DEFAULT_BACKUP_HEALTH_STATE = {
+  lastBackupAt: null as string | null,
+  lastBackupMethod: null as BackupMethod | null,
+  lastBackupItemCount: 0,
+  itemsChangedSinceBackup: 0,
+};
 const SECURE_API_KEY = 'katalogo_ai_api_key_v1';
 const SECURE_DRIVE_TOKEN = 'katalogo_drive_token_v1';
 const SECURE_DRIVE_REFRESH_TOKEN = 'katalogo_drive_refresh_token_v1';
 const SECURE_GOOGLE_CLIENT_SECRET = 'katalogo_google_client_secret_v1';
 const SECURE_SUPABASE_ANON_KEY = 'katalogo_supabase_anon_key_v1';
+
+const ENV_GOOGLE_CLIENT_ID =
+  Platform.OS === 'web'
+    ? process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ||
+      process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID ||
+      ''
+    : process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID ||
+      process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID ||
+      '';
 
 const DEFAULT_AI_CONFIG: AiProviderConfig = {
   provider: 'gemini',
@@ -126,6 +169,12 @@ export interface AppContextValue {
   batchQueue: BatchImportQueue;
   batchItems: BatchQueueItem[];
   batchProgress: BatchQueueProgress;
+  backupHealth: BackupHealthInfo;
+  autoSyncDriveOnOpen: boolean;
+  pendingShelfFilter: PendingShelfFilter | null;
+  requestShelfFilter: (facetKey: string, value: string) => void;
+  clearPendingShelfFilter: () => void;
+  setAutoSyncDriveOnOpen: (enabled: boolean) => Promise<void>;
   refreshState: () => Promise<void>;
   setActiveCollection: (collectionId: string) => Promise<void>;
   createCollection: (params: {
@@ -139,6 +188,9 @@ export interface AppContextValue {
   updateCustomTemplate: (template: CollectionTemplate) => Promise<CollectionTemplate>;
   upsertItem: (item: CatalogItem) => Promise<CatalogItem>;
   bulkSaveItems: (items: CatalogItem[]) => Promise<CatalogItem[]>;
+  bulkUpdateItemsStatus: (itemIds: string[], status: ItemStatus) => Promise<number>;
+  bulkMoveItemsToCollection: (itemIds: string[], targetCollectionId: string) => Promise<number>;
+  bulkDeleteItems: (itemIds: string[]) => Promise<number>;
   deleteItem: (itemId: string) => Promise<void>;
   updateAiConfig: (patch: Partial<AiProviderConfig>) => Promise<void>;
   setGoogleClientId: (clientId: string) => Promise<void>;
@@ -167,7 +219,14 @@ export interface AppContextValue {
   }>;
   syncWithDrive: () => Promise<{ ok: boolean; message: string }>;
   syncWithSupabase: () => Promise<{ ok: boolean; message: string }>;
+  getStorageStats: () => Promise<LocalMediaStorageStats>;
+  cleanupUnusedMedia: () => Promise<CleanupOrphanedMediaResult>;
   seedDemoBeverageCans: () => Promise<number>;
+  updateInfo: UpdateCheckResult | null;
+  updateModalVisible: boolean;
+  setUpdateModalVisible: (visible: boolean) => void;
+  checkForUpdates: (forceCheck?: boolean) => Promise<UpdateCheckResult | null>;
+  dismissUpdate: () => Promise<void>;
 }
 
 const AppContext = createContext<AppContextValue | undefined>(undefined);
@@ -179,9 +238,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [activeCollectionId, setActiveCollectionIdState] = useState<string>('');
   const [allItems, setAllItems] = useState<CatalogItem[]>([]);
   const [aiConfig, setAiConfig] = useState<AiProviderConfig>(DEFAULT_AI_CONFIG);
-  const [googleClientId, setGoogleClientIdState] = useState<string>(
-    process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID || ''
-  );
+  const [googleClientId, setGoogleClientIdState] = useState<string>(ENV_GOOGLE_CLIENT_ID);
   const [googleClientSecret, setGoogleClientSecretState] = useState<string>(
     process.env.EXPO_PUBLIC_GOOGLE_CLIENT_SECRET || ''
   );
@@ -192,6 +249,99 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [supabaseConfig, setSupabaseConfig] = useState<SupabaseSyncConfig>(
     DEFAULT_SUPABASE_SYNC_CONFIG
   );
+  const [backupHealthRaw, setBackupHealthRaw] = useState(DEFAULT_BACKUP_HEALTH_STATE);
+  const [autoSyncDriveOnOpen, setAutoSyncDriveOnOpenState] = useState(false);
+  const [pendingShelfFilter, setPendingShelfFilter] = useState<PendingShelfFilter | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [updateModalVisible, setUpdateModalVisible] = useState(false);
+  const autoSyncedOnOpenRef = useRef(false);
+
+  const checkForUpdates = useCallback(async (forceCheck = false) => {
+    if (!forceCheck && !appUpdateService.shouldAutoPromptForUpdates()) {
+      setUpdateModalVisible(false);
+      return null;
+    }
+    try {
+      const result = await appUpdateService.checkForAppUpdate(forceCheck);
+      if (result) {
+        setUpdateInfo(result);
+        if (
+          appUpdateService.shouldAutoPromptForUpdates() &&
+          result.hasUpdate &&
+          (!result.isDismissed || result.isMandatory || forceCheck)
+        ) {
+          setUpdateModalVisible(true);
+        }
+      }
+      return result;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const dismissUpdate = useCallback(async () => {
+    if (updateInfo?.latestVersion) {
+      await appUpdateService.dismissUpdate(updateInfo.latestVersion);
+    }
+    setUpdateModalVisible(false);
+  }, [updateInfo]);
+
+  const recordBackupSuccess = useCallback(
+    async (method: BackupMethod, itemCount: number) => {
+      const next = {
+        lastBackupAt: new Date().toISOString(),
+        lastBackupMethod: method,
+        lastBackupItemCount: itemCount,
+        itemsChangedSinceBackup: 0,
+      };
+      setBackupHealthRaw(next);
+      try {
+        await AsyncStorage.setItem(BACKUP_HEALTH_KEY, JSON.stringify(next));
+      } catch {}
+    },
+    []
+  );
+
+  const bumpBackupDirtyCount = useCallback((delta = 1) => {
+    if (delta <= 0) return;
+    setBackupHealthRaw((prev) => {
+      const next = {
+        ...prev,
+        itemsChangedSinceBackup: prev.itemsChangedSinceBackup + delta,
+      };
+      AsyncStorage.setItem(BACKUP_HEALTH_KEY, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+  }, []);
+
+  const backupHealth = useMemo<BackupHealthInfo>(() => {
+    let daysSinceLastBackup: number | null = null;
+    if (backupHealthRaw.lastBackupAt) {
+      const elapsedMs = Date.now() - new Date(backupHealthRaw.lastBackupAt).getTime();
+      if (Number.isFinite(elapsedMs) && elapsedMs >= 0) {
+        daysSinceLastBackup = Math.floor(elapsedMs / (1000 * 60 * 60 * 24));
+      }
+    }
+    return {
+      ...backupHealthRaw,
+      daysSinceLastBackup,
+    };
+  }, [backupHealthRaw]);
+
+  const requestShelfFilter = useCallback((facetKey: string, value: string) => {
+    setPendingShelfFilter({ facetKey, value });
+  }, []);
+
+  const clearPendingShelfFilter = useCallback(() => {
+    setPendingShelfFilter(null);
+  }, []);
+
+  const setAutoSyncDriveOnOpen = useCallback(async (enabled: boolean) => {
+    setAutoSyncDriveOnOpenState(enabled);
+    try {
+      await AsyncStorage.setItem(AUTO_SYNC_DRIVE_KEY, enabled ? '1' : '0');
+    } catch {}
+  }, []);
 
   const persistGoogleSession = useCallback(async (next: GoogleAuthSession) => {
     setGoogleAuthSessionState(next);
@@ -213,10 +363,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     batchQueueRef.current.getProgress()
   );
 
+  const batchHydratedRef = useRef(false);
+
   useEffect(() => {
     return batchQueueRef.current.subscribe((items, progress) => {
       setBatchItems(items);
       setBatchProgress(progress);
+      if (batchHydratedRef.current) {
+        const persistable = batchQueueRef.current.exportPersistableState();
+        AsyncStorage.setItem(BATCH_QUEUE_KEY, JSON.stringify(persistable)).catch(() => {});
+      }
     });
   }, []);
 
@@ -249,6 +405,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           storedGoogleClientSecret,
           rawSupa,
           storedSupaKey,
+          rawBatchQueue,
+          rawBackupHealth,
+          rawAutoSyncDrive,
         ] = await Promise.all([
           AsyncStorage.getItem(AI_CONFIG_KEY),
           readSecret(SECURE_API_KEY),
@@ -259,6 +418,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           readSecret(SECURE_GOOGLE_CLIENT_SECRET),
           AsyncStorage.getItem(SUPABASE_CONFIG_KEY),
           readSecret(SECURE_SUPABASE_ANON_KEY),
+          AsyncStorage.getItem(BATCH_QUEUE_KEY),
+          AsyncStorage.getItem(BACKUP_HEALTH_KEY),
+          AsyncStorage.getItem(AUTO_SYNC_DRIVE_KEY),
         ]);
         if (mounted) {
           if (rawAi) {
@@ -272,8 +434,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             setAiConfig((prev) => ({ ...prev, apiKey: storedApiKey }));
           }
 
-          const resolvedClientId =
-            storedGoogleClientId || process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID || '';
+          const resolvedClientId = storedGoogleClientId || ENV_GOOGLE_CLIENT_ID;
           const resolvedClientSecret =
             storedGoogleClientSecret || process.env.EXPO_PUBLIC_GOOGLE_CLIENT_SECRET || '';
           if (storedGoogleClientId) {
@@ -330,8 +491,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               anonKey: storedSupaKey || parsedSupa.anonKey || prev.anonKey,
             }));
           }
+
+          if (rawBatchQueue && batchQueueRef.current.getItems().length === 0) {
+            try {
+              const savedQueue = JSON.parse(rawBatchQueue) as BatchQueueItem[];
+              if (Array.isArray(savedQueue) && savedQueue.length > 0) {
+                batchQueueRef.current.hydrate(savedQueue);
+              }
+            } catch {}
+          }
+          if (rawBackupHealth) {
+            try {
+              const parsedHealth = JSON.parse(rawBackupHealth) as typeof DEFAULT_BACKUP_HEALTH_STATE;
+              if (parsedHealth && typeof parsedHealth === 'object') {
+                setBackupHealthRaw({
+                  lastBackupAt: parsedHealth.lastBackupAt ?? null,
+                  lastBackupMethod: parsedHealth.lastBackupMethod ?? null,
+                  lastBackupItemCount: Number(parsedHealth.lastBackupItemCount) || 0,
+                  itemsChangedSinceBackup: Number(parsedHealth.itemsChangedSinceBackup) || 0,
+                });
+              }
+            } catch {}
+          }
+          if (rawAutoSyncDrive === '1') {
+            setAutoSyncDriveOnOpenState(true);
+          }
+          batchHydratedRef.current = true;
         }
-      } catch {}
+      } catch {
+        batchHydratedRef.current = true;
+      }
       if (mounted) setReady(true);
     })();
     return () => {
@@ -487,12 +676,43 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [refreshState]
   );
 
+  const collectReferencedHashes = useCallback(async () => {
+    const latestItems = await offlineRepository.listAllItems();
+    const refs = new Set<string>();
+    for (const item of latestItems) {
+      for (const m of item.media || []) {
+        if (m.sha256) refs.add(m.sha256);
+      }
+    }
+    for (const qItem of batchQueueRef.current.getItems()) {
+      if (qItem.mediaAsset?.sha256) refs.add(qItem.mediaAsset.sha256);
+    }
+    return refs;
+  }, []);
+
+  const getStorageStats = useCallback(async () => {
+    return getLocalMediaStorageStats();
+  }, []);
+
+  const cleanupUnusedMedia = useCallback(async () => {
+    const refs = await collectReferencedHashes();
+    return cleanupOrphanedMediaFiles(refs);
+  }, [collectReferencedHashes]);
+
+  const scheduleOrphanCleanup = useCallback(() => {
+    collectReferencedHashes()
+      .then((refs) => cleanupOrphanedMediaFiles(refs))
+      .catch(() => {});
+  }, [collectReferencedHashes]);
+
   const deleteCollection = useCallback(
     async (collectionId: string) => {
       await offlineRepository.deleteCollection(collectionId);
       await refreshState();
+      bumpBackupDirtyCount(1);
+      scheduleOrphanCleanup();
     },
-    [refreshState]
+    [refreshState, bumpBackupDirtyCount, scheduleOrphanCleanup]
   );
 
   const updateCustomTemplate = useCallback(
@@ -508,26 +728,83 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (item: CatalogItem) => {
       const saved = await offlineRepository.upsertItem(item);
       await refreshState();
+      bumpBackupDirtyCount(1);
+      scheduleOrphanCleanup();
       return saved;
     },
-    [refreshState]
+    [refreshState, bumpBackupDirtyCount, scheduleOrphanCleanup]
   );
 
   const bulkSaveItems = useCallback(
     async (items: CatalogItem[]) => {
       const saved = await offlineRepository.bulkUpsertItems(items);
       await refreshState();
+      bumpBackupDirtyCount(saved.length);
       return saved;
     },
-    [refreshState]
+    [refreshState, bumpBackupDirtyCount]
+  );
+
+  const bulkUpdateItemsStatus = useCallback(
+    async (itemIds: string[], status: ItemStatus) => {
+      const idSet = new Set(itemIds);
+      const now = new Date().toISOString();
+      const targets = allItems
+        .filter((i) => idSet.has(i.id))
+        .map((i) => ({ ...i, status, updatedAt: now }));
+      if (targets.length === 0) return 0;
+      await offlineRepository.bulkUpsertItems(targets);
+      await refreshState();
+      bumpBackupDirtyCount(targets.length);
+      return targets.length;
+    },
+    [allItems, refreshState, bumpBackupDirtyCount]
+  );
+
+  const bulkMoveItemsToCollection = useCallback(
+    async (itemIds: string[], targetCollectionId: string) => {
+      const targetCol = collections.find((c) => c.id === targetCollectionId);
+      if (!targetCol) return 0;
+      const idSet = new Set(itemIds);
+      const now = new Date().toISOString();
+      const targets = allItems
+        .filter((i) => idSet.has(i.id) && i.collectionId !== targetCollectionId)
+        .map((i) => ({
+          ...i,
+          collectionId: targetCollectionId,
+          updatedAt: now,
+        }));
+      if (targets.length === 0) return 0;
+      await offlineRepository.bulkUpsertItems(targets);
+      await refreshState();
+      bumpBackupDirtyCount(targets.length);
+      return targets.length;
+    },
+    [allItems, collections, refreshState, bumpBackupDirtyCount]
+  );
+
+  const bulkDeleteItems = useCallback(
+    async (itemIds: string[]) => {
+      if (itemIds.length === 0) return 0;
+      for (const id of itemIds) {
+        await offlineRepository.deleteItem(id);
+      }
+      await refreshState();
+      bumpBackupDirtyCount(itemIds.length);
+      scheduleOrphanCleanup();
+      return itemIds.length;
+    },
+    [refreshState, bumpBackupDirtyCount, scheduleOrphanCleanup]
   );
 
   const deleteItem = useCallback(
     async (itemId: string) => {
       await offlineRepository.deleteItem(itemId);
       await refreshState();
+      bumpBackupDirtyCount(1);
+      scheduleOrphanCleanup();
     },
-    [refreshState]
+    [refreshState, bumpBackupDirtyCount, scheduleOrphanCleanup]
   );
 
   const updateAiConfig = useCallback(async (patch: Partial<AiProviderConfig>) => {
@@ -632,8 +909,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       tombstones,
       deviceLabel: Platform.OS,
     });
+    await recordBackupSuccess('json', allItems.length);
     return JSON.stringify(payload, null, 2);
-  }, [collections, customTemplates, allItems]);
+  }, [collections, customTemplates, allItems, recordBackupSuccess]);
 
   const importBackupJson = useCallback(
     async (jsonText: string) => {
@@ -674,8 +952,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       tombstones,
       deviceLabel: Platform.OS,
     });
-    return exportFullZipBackup(payload);
-  }, [collections, customTemplates, allItems]);
+    const res = await exportFullZipBackup(payload);
+    await recordBackupSuccess('zip', res.itemsCount);
+    return res;
+  }, [collections, customTemplates, allItems, recordBackupSuccess]);
 
   const importBackupZip = useCallback(
     async (zipBytes: Uint8Array) => {
@@ -814,6 +1094,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         });
         await refreshState();
       }
+      if (res.ok) {
+        await recordBackupSuccess(
+          'drive',
+          res.mergeResult?.merged.items.length ?? allItems.length
+        );
+      }
       return { ok: res.ok, message: res.message };
     } catch (err) {
       return {
@@ -830,6 +1116,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     googleClientSecret,
     persistGoogleSession,
     refreshState,
+    recordBackupSuccess,
+  ]);
+
+  useEffect(() => {
+    if (!ready || !autoSyncDriveOnOpen || autoSyncedOnOpenRef.current) return;
+    if (!googleAuthSession.accessToken && !googleAuthSession.refreshToken) return;
+    autoSyncedOnOpenRef.current = true;
+    syncWithDrive().catch(() => {});
+  }, [
+    ready,
+    autoSyncDriveOnOpen,
+    googleAuthSession.accessToken,
+    googleAuthSession.refreshToken,
+    syncWithDrive,
   ]);
 
   const syncWithSupabase = useCallback(async () => {
@@ -852,6 +1152,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         });
         await refreshState();
       }
+      if (res.ok) {
+        await recordBackupSuccess(
+          'supabase',
+          res.mergeResult?.merged.items.length ?? allItems.length
+        );
+      }
       return { ok: res.ok, message: res.message };
     } catch (err) {
       return {
@@ -859,7 +1165,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         message: err instanceof Error ? err.message : 'Erro ao sincronizar com Supabase.',
       };
     }
-  }, [collections, customTemplates, allItems, supabaseConfig, refreshState]);
+  }, [collections, customTemplates, allItems, supabaseConfig, refreshState, recordBackupSuccess]);
 
   const seedDemoBeverageCans = useCallback(async () => {
     const now = new Date().toISOString();
@@ -947,6 +1253,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return built.length;
   }, [activeCollection.id, customTemplates, bulkSaveItems]);
 
+  useEffect(() => {
+    if (!ready || !appUpdateService.shouldAutoPromptForUpdates()) return;
+    const timer = setTimeout(() => {
+      void checkForUpdates(false);
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, [ready, checkForUpdates]);
+
   const effectiveAiConfig = useMemo<AiProviderConfig>(() => {
     const derivedProxyUrl = resolveSupabaseVisionProxyUrl(
       aiConfig.supabaseProxyUrl,
@@ -981,6 +1295,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       batchQueue: batchQueueRef.current,
       batchItems,
       batchProgress,
+      backupHealth,
+      autoSyncDriveOnOpen,
+      pendingShelfFilter,
+      requestShelfFilter,
+      clearPendingShelfFilter,
+      setAutoSyncDriveOnOpen,
       refreshState,
       setActiveCollection,
       createCollection,
@@ -989,6 +1309,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updateCustomTemplate,
       upsertItem,
       bulkSaveItems,
+      bulkUpdateItemsStatus,
+      bulkMoveItemsToCollection,
+      bulkDeleteItems,
       deleteItem,
       updateAiConfig,
       setGoogleClientId,
@@ -1004,7 +1327,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       importBackupZip,
       syncWithDrive,
       syncWithSupabase,
+      getStorageStats,
+      cleanupUnusedMedia,
       seedDemoBeverageCans,
+      updateInfo,
+      updateModalVisible,
+      setUpdateModalVisible,
+      checkForUpdates,
+      dismissUpdate,
     }),
     [
       ready,
@@ -1024,6 +1354,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       supabaseConfig,
       batchItems,
       batchProgress,
+      backupHealth,
+      autoSyncDriveOnOpen,
+      pendingShelfFilter,
+      requestShelfFilter,
+      clearPendingShelfFilter,
+      setAutoSyncDriveOnOpen,
       refreshState,
       setActiveCollection,
       createCollection,
@@ -1032,6 +1368,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updateCustomTemplate,
       upsertItem,
       bulkSaveItems,
+      bulkUpdateItemsStatus,
+      bulkMoveItemsToCollection,
+      bulkDeleteItems,
       deleteItem,
       updateAiConfig,
       setGoogleClientId,
@@ -1047,7 +1386,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       importBackupZip,
       syncWithDrive,
       syncWithSupabase,
+      getStorageStats,
+      cleanupUnusedMedia,
       seedDemoBeverageCans,
+      updateInfo,
+      updateModalVisible,
+      setUpdateModalVisible,
+      checkForUpdates,
+      dismissUpdate,
     ]
   );
 

@@ -4,10 +4,12 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as ImageManipulator from 'expo-image-manipulator';
 import { ItemMediaAsset } from '../../types/collection';
 
-const FULL_MAX_WIDTH = 1280;
-const FULL_COMPRESS = 0.8;
-const THUMB_MAX_WIDTH = 320;
-const THUMB_COMPRESS = 0.72;
+const FULL_MAX_DIMENSION = 2048;
+const FULL_COMPRESS = 0.9;
+const THUMB_MAX_WIDTH = 640;
+const THUMB_COMPRESS = 0.8;
+const VISION_MAX_DIMENSION = 1024;
+const VISION_COMPRESS = 0.78;
 
 const IDB_NAME = 'katalogo_media_db';
 const IDB_STORE = 'images';
@@ -136,19 +138,44 @@ export async function computeBase64Sha256(base64Payload: string): Promise<string
 
 /**
  * Processa uma foto selecionada ou capturada:
- * 1. Redimensiona imagem principal (<= 1280px JPEG) e gera thumbnail leve (<= 320px JPEG)
- * 2. Calcula SHA-256 determinístico para deduplicação de arquivo e sync incremental
+ * 1. Preserva a imagem principal em alta resolução (<= 2048px JPEG, qualidade 0.9), gera thumbnail nítida (<= 640px JPEG) e cópia leve para envio à IA Vision (<= 1024px JPEG)
+ * 2. Calcula SHA-256 determinístico da foto em alta resolução para deduplicação de arquivo e sync incremental
  * 3. Armazena no filesystem nativo (Android/iOS) ou IndexedDB (Web PWA)
  */
 export async function processAndStoreImage(
   sourceUri: string,
-  options?: { isPrimary?: boolean; providedBase64?: string }
+  options?: {
+    isPrimary?: boolean;
+    providedBase64?: string;
+    sourceWidth?: number;
+    sourceHeight?: number;
+  }
 ): Promise<ProcessedImageResult> {
   const now = new Date().toISOString();
 
+  const sourceWidth = options?.sourceWidth;
+  const sourceHeight = options?.sourceHeight;
+  let fullActions: ImageManipulator.Action[];
+  if (
+    typeof sourceWidth === 'number' &&
+    sourceWidth > 0 &&
+    typeof sourceHeight === 'number' &&
+    sourceHeight > 0
+  ) {
+    if (Math.max(sourceWidth, sourceHeight) <= FULL_MAX_DIMENSION) {
+      fullActions = [];
+    } else if (sourceHeight > sourceWidth) {
+      fullActions = [{ resize: { height: FULL_MAX_DIMENSION } }];
+    } else {
+      fullActions = [{ resize: { width: FULL_MAX_DIMENSION } }];
+    }
+  } else {
+    fullActions = [{ resize: { width: FULL_MAX_DIMENSION } }];
+  }
+
   const fullResult = await ImageManipulator.manipulateAsync(
     sourceUri,
-    [{ resize: { width: FULL_MAX_WIDTH } }],
+    fullActions,
     {
       compress: FULL_COMPRESS,
       format: ImageManipulator.SaveFormat.JPEG,
@@ -166,18 +193,39 @@ export async function processAndStoreImage(
     }
   );
 
-  const visionBase64 =
+  const isPortrait =
+    fullResult.height && fullResult.width
+      ? fullResult.height > fullResult.width
+      : typeof sourceHeight === 'number' && typeof sourceWidth === 'number'
+      ? sourceHeight > sourceWidth
+      : false;
+  const visionActions: ImageManipulator.Action[] = isPortrait
+    ? [{ resize: { height: VISION_MAX_DIMENSION } }]
+    : [{ resize: { width: VISION_MAX_DIMENSION } }];
+
+  const visionResult = await ImageManipulator.manipulateAsync(
+    fullResult.uri || sourceUri,
+    visionActions,
+    {
+      compress: VISION_COMPRESS,
+      format: ImageManipulator.SaveFormat.JPEG,
+      base64: true,
+    }
+  );
+
+  const fullBase64 =
     fullResult.base64 ||
     options?.providedBase64?.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '') ||
     '';
-  const thumbBase64 = thumbResult.base64 || visionBase64;
-  const hashInput = visionBase64 || `${sourceUri}:${fullResult.width}x${fullResult.height}`;
+  const visionBase64 = visionResult.base64 || fullBase64;
+  const thumbBase64 = thumbResult.base64 || fullBase64;
+  const hashInput = fullBase64 || `${sourceUri}:${fullResult.width}x${fullResult.height}`;
   const sha256 = await computeBase64Sha256(hashInput);
-  const byteSize = Math.round((visionBase64.length * 3) / 4);
+  const byteSize = Math.round((fullBase64.length * 3) / 4);
 
   if (Platform.OS === 'web') {
     const existing = await readFromWebMediaStore(sha256);
-    const fullDataUri = existing?.fullDataUri || `data:image/jpeg;base64,${visionBase64}`;
+    const fullDataUri = existing?.fullDataUri || `data:image/jpeg;base64,${fullBase64}`;
     const thumbDataUri = existing?.thumbDataUri || `data:image/jpeg;base64,${thumbBase64}`;
     if (!existing) {
       await saveToWebMediaStore(sha256, fullDataUri, thumbDataUri);
@@ -213,8 +261,8 @@ export async function processAndStoreImage(
   if (!fullInfo.exists) {
     if (fullResult.uri) {
       await FileSystem.copyAsync({ from: fullResult.uri, to: targetFullUri });
-    } else if (visionBase64) {
-      await FileSystem.writeAsStringAsync(targetFullUri, visionBase64, {
+    } else if (fullBase64) {
+      await FileSystem.writeAsStringAsync(targetFullUri, fullBase64, {
         encoding: FileSystem.EncodingType?.Base64 || 'base64',
       });
     }
@@ -229,6 +277,15 @@ export async function processAndStoreImage(
       });
     }
   }
+
+  // Remove arquivos temporários criados pelo ImageManipulator no cache nativo
+  const keepUris = new Set([sourceUri, targetFullUri, targetThumbUri]);
+  const tempUris = Array.from(
+    new Set([fullResult.uri, thumbResult.uri, visionResult.uri].filter(Boolean) as string[])
+  ).filter((uri) => !keepUris.has(uri));
+  await Promise.all(
+    tempUris.map((tmpUri) => FileSystem.deleteAsync(tmpUri, { idempotent: true }).catch(() => {}))
+  );
 
   return {
     asset: {
@@ -378,9 +435,33 @@ export async function storeRestoredMediaBase64(
     });
   }
   if (!thumbInfo.exists && cleanBase64) {
-    await FileSystem.writeAsStringAsync(targetThumbUri, cleanBase64, {
-      encoding: FileSystem.EncodingType?.Base64 || 'base64',
-    });
+    let generatedThumb = false;
+    try {
+      const thumbRes = await ImageManipulator.manipulateAsync(
+        targetFullUri,
+        [{ resize: { width: THUMB_MAX_WIDTH } }],
+        {
+          compress: THUMB_COMPRESS,
+          format: ImageManipulator.SaveFormat.JPEG,
+          base64: false,
+        }
+      );
+      if (thumbRes?.uri) {
+        await FileSystem.copyAsync({ from: thumbRes.uri, to: targetThumbUri });
+        generatedThumb = true;
+        if (thumbRes.uri !== targetFullUri && thumbRes.uri !== targetThumbUri) {
+          await FileSystem.deleteAsync(thumbRes.uri, { idempotent: true }).catch(() => {});
+        }
+      }
+    } catch {
+      generatedThumb = false;
+    }
+
+    if (!generatedThumb) {
+      await FileSystem.writeAsStringAsync(targetThumbUri, cleanBase64, {
+        encoding: FileSystem.EncodingType?.Base64 || 'base64',
+      });
+    }
   }
 
   return {
@@ -394,4 +475,125 @@ export async function storeRestoredMediaBase64(
     driveFileId: options?.driveFileId,
     createdAt,
   };
+}
+
+export interface LocalMediaStorageStats {
+  fullCount: number;
+  thumbCount: number;
+  totalBytes: number;
+}
+
+export interface CleanupOrphanedMediaResult {
+  removedFiles: number;
+  freedBytes: number;
+}
+
+/**
+ * Calcula estatísticas de uso de armazenamento das fotos locais (Android/iOS Filesystem ou cache Web).
+ */
+export async function getLocalMediaStorageStats(): Promise<LocalMediaStorageStats> {
+  if (Platform.OS === 'web') {
+    let totalBytes = 0;
+    for (const entry of webMemoryMediaCache.values()) {
+      const fullPayload = entry.fullDataUri.split(',')[1] || '';
+      const thumbPayload = entry.thumbDataUri.split(',')[1] || '';
+      totalBytes += Math.round(((fullPayload.length + thumbPayload.length) * 3) / 4);
+    }
+    return {
+      fullCount: webMemoryMediaCache.size,
+      thumbCount: webMemoryMediaCache.size,
+      totalBytes,
+    };
+  }
+
+  const { fullDir, thumbDir } = await ensureNativeDirectories();
+  let fullCount = 0;
+  let thumbCount = 0;
+  let totalBytes = 0;
+
+  try {
+    const fullFiles = await FileSystem.readDirectoryAsync(fullDir);
+    for (const name of fullFiles) {
+      const info = await FileSystem.getInfoAsync(`${fullDir}${name}`);
+      if (info.exists && !info.isDirectory) {
+        fullCount++;
+        totalBytes += typeof info.size === 'number' ? info.size : 0;
+      }
+    }
+  } catch {}
+
+  try {
+    const thumbFiles = await FileSystem.readDirectoryAsync(thumbDir);
+    for (const name of thumbFiles) {
+      const info = await FileSystem.getInfoAsync(`${thumbDir}${name}`);
+      if (info.exists && !info.isDirectory) {
+        thumbCount++;
+        totalBytes += typeof info.size === 'number' ? info.size : 0;
+      }
+    }
+  } catch {}
+
+  return { fullCount, thumbCount, totalBytes };
+}
+
+/**
+ * Remove fotos `.jpg` em `katalogo_media/full/` e `thumbs/` cujo hash SHA-256 não está mais referenciado.
+ */
+export async function cleanupOrphanedMediaFiles(
+  referencedSha256: Iterable<string>
+): Promise<CleanupOrphanedMediaResult> {
+  const keepSet = new Set<string>();
+  for (const sha of referencedSha256) {
+    if (sha) keepSet.add(sha);
+  }
+
+  if (Platform.OS === 'web') {
+    let removedFiles = 0;
+    let freedBytes = 0;
+    for (const [sha, entry] of Array.from(webMemoryMediaCache.entries())) {
+      if (keepSet.has(sha)) continue;
+      const fullPayload = entry.fullDataUri.split(',')[1] || '';
+      const thumbPayload = entry.thumbDataUri.split(',')[1] || '';
+      freedBytes += Math.round(((fullPayload.length + thumbPayload.length) * 3) / 4);
+      webMemoryMediaCache.delete(sha);
+      removedFiles++;
+    }
+    return { removedFiles, freedBytes };
+  }
+
+  const { fullDir, thumbDir } = await ensureNativeDirectories();
+  let removedFiles = 0;
+  let freedBytes = 0;
+
+  try {
+    const fullFiles = await FileSystem.readDirectoryAsync(fullDir);
+    for (const name of fullFiles) {
+      const sha = name.replace(/\.jpg$/i, '');
+      if (!sha || keepSet.has(sha)) continue;
+      const uri = `${fullDir}${name}`;
+      const info = await FileSystem.getInfoAsync(uri);
+      if (info.exists && !info.isDirectory) {
+        freedBytes += typeof info.size === 'number' ? info.size : 0;
+        await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+        removedFiles++;
+      }
+    }
+  } catch {}
+
+  try {
+    const thumbFiles = await FileSystem.readDirectoryAsync(thumbDir);
+    for (const name of thumbFiles) {
+      const sha = name.replace(/_thumb\.jpg$/i, '').replace(/\.jpg$/i, '');
+      if (!sha || keepSet.has(sha)) continue;
+      const uri = `${thumbDir}${name}`;
+      const info = await FileSystem.getInfoAsync(uri);
+      if (info.exists && !info.isDirectory) {
+        freedBytes += typeof info.size === 'number' ? info.size : 0;
+        await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+        removedFiles++;
+      }
+    }
+  } catch {}
+
+  return { removedFiles, freedBytes };
 }

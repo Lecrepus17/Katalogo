@@ -13,7 +13,7 @@ import {
 import { GoogleDriveSyncService } from '../src/services/sync/GoogleDriveSyncService';
 import { createZipArchive, extractZipArchive } from '../src/services/sync/ZipArchiveUtil';
 import { CatalogItem, Collection } from '../src/types/collection';
-import { bytesToUtf8, utf8ToBytes } from '../src/utils/binary';
+import { base64ToUint8Array, bytesToUtf8, uint8ArrayToBase64, utf8ToBytes } from '../src/utils/binary';
 import { resetAllTestMocks, setMockPlatform } from './setup';
 
 beforeEach(() => {
@@ -96,4 +96,19 @@ test('exportFullZipBackup e importFullZipBackup empacotam e restauram metadados 
   assert.ok(restoredMedia.uri.startsWith('idb://full/'));
   const readBackB64 = await readStoredMediaBase64(restoredMedia);
   assert.ok(readBackB64 && readBackB64.length > 0);
+});
+
+test('uint8ArrayToBase64 e base64ToUint8Array preservam payloads grandes em múltiplos chunks (>32KB)', () => {
+  const size = 40 * 1024 + 5; // não múltiplo de 3 nem de 12288
+  const original = new Uint8Array(size);
+  for (let i = 0; i < size; i++) {
+    original[i] = (i * 31 + 17) & 0xff;
+  }
+  const encoded = uint8ArrayToBase64(original);
+  assert.ok(encoded.length > size);
+  const decoded = base64ToUint8Array(encoded);
+  assert.equal(decoded.length, original.length);
+  assert.deepEqual(Array.from(decoded.slice(0, 64)), Array.from(original.slice(0, 64)));
+  assert.deepEqual(Array.from(decoded.slice(-64)), Array.from(original.slice(-64)));
+  assert.equal(Buffer.compare(Buffer.from(decoded), Buffer.from(original)), 0);
 });

@@ -1,7 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  BackHandler,
   Image,
+  KeyboardAvoidingView,
   Platform,
   ScrollView,
   StyleSheet,
@@ -11,11 +13,12 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BarcodeScannerModal } from '../../components/BarcodeScannerModal';
 import { CollectorShareCard } from '../../components/CollectorShareCard';
 import { DynamicItemForm } from '../../components/DynamicItemForm';
+import { ImageViewerModal } from '../../components/ImageViewerModal';
 import { useApp } from '../../context/AppContext';
 import { resolveTemplateById } from '../../data/presets/collectionPresets';
 import {
@@ -31,6 +34,7 @@ import {
 } from '../../types/collection';
 import { showAppAlert } from '../../utils/alert';
 import { captureAndShareCollectorCard } from '../../utils/cardExport';
+import { alertPermissionDenied } from '../../utils/permissions';
 import {
   buildItemDisplayTitle,
   buildItemSearchTokens,
@@ -40,6 +44,7 @@ import {
 export default function ItemDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
+  const navigation = useNavigation();
   const { colors } = useTheme();
   const {
     allItems,
@@ -61,6 +66,9 @@ export default function ItemDetailScreen() {
     item?.customFields || {}
   );
   const [status, setStatus] = useState<ItemStatus>(item?.status || 'in_collection');
+  const [targetCollectionId, setTargetCollectionId] = useState<string>(
+    item?.collectionId || collection?.id || ''
+  );
   const [codigoBarras, setCodigoBarras] = useState<string>(item?.codigoBarras || '');
   const [acquisition, setAcquisition] = useState<AcquisitionMetadata>(
     item?.acquisition || {}
@@ -69,12 +77,83 @@ export default function ItemDetailScreen() {
   const [resolvedPhotoMap, setResolvedPhotoMap] = useState<Record<string, string>>({});
   const [addingPhoto, setAddingPhoto] = useState(false);
   const [scannerVisible, setScannerVisible] = useState(false);
+  const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const shareCardRef = useRef<React.ComponentRef<typeof View>>(null);
+  const bypassUnsavedGuardRef = useRef(false);
+
+  const hasUnsavedChanges = useMemo(() => {
+    if (!item) return false;
+    if (status !== item.status) return true;
+    if (targetCollectionId && targetCollectionId !== item.collectionId) return true;
+    if ((codigoBarras.trim() || '') !== (item.codigoBarras?.trim() || '')) return true;
+    if (JSON.stringify(customFields) !== JSON.stringify(item.customFields || {})) return true;
+    if (JSON.stringify(acquisition) !== JSON.stringify(item.acquisition || {})) return true;
+    const currentMediaKey = media.map((m) => `${m.sha256}:${m.isPrimary ? '1' : '0'}`).join('|');
+    const savedMediaKey = (item.media || [])
+      .map((m) => `${m.sha256}:${m.isPrimary ? '1' : '0'}`)
+      .join('|');
+    return currentMediaKey !== savedMediaKey;
+  }, [item, status, targetCollectionId, codigoBarras, customFields, acquisition, media]);
+
+  useEffect(() => {
+    if (!hasUnsavedChanges) return;
+    const unsub = (navigation as any)?.addListener?.('beforeRemove', (e: any) => {
+      if (bypassUnsavedGuardRef.current) return;
+      e?.preventDefault?.();
+      showAppAlert(
+        'Alterações não salvas',
+        'Você modificou este item mas ainda não salvou. Deseja sair e descartar as alterações?',
+        [
+          { text: 'Continuar editando', style: 'cancel' },
+          {
+            text: 'Descartar',
+            style: 'destructive',
+            onPress: () => {
+              bypassUnsavedGuardRef.current = true;
+              if (e?.data?.action) {
+                (navigation as any)?.dispatch?.(e.data.action);
+              } else {
+                router.back();
+              }
+            },
+          },
+        ]
+      );
+    });
+    return () => {
+      if (typeof unsub === 'function') unsub();
+    };
+  }, [navigation, hasUnsavedChanges, router]);
+
+  useEffect(() => {
+    if (!hasUnsavedChanges || Platform.OS !== 'android') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (bypassUnsavedGuardRef.current) return false;
+      showAppAlert(
+        'Alterações não salvas',
+        'Você modificou este item mas ainda não salvou. Deseja sair e descartar as alterações?',
+        [
+          { text: 'Continuar editando', style: 'cancel' },
+          {
+            text: 'Descartar',
+            style: 'destructive',
+            onPress: () => {
+              bypassUnsavedGuardRef.current = true;
+              router.back();
+            },
+          },
+        ]
+      );
+      return true;
+    });
+    return () => sub.remove();
+  }, [hasUnsavedChanges, router]);
 
   useEffect(() => {
     if (!item) return;
     setCustomFields(item.customFields);
     setStatus(item.status);
+    setTargetCollectionId(item.collectionId);
     setCodigoBarras(item.codigoBarras || '');
     setAcquisition(item.acquisition || {});
     setMedia(item.media || []);
@@ -119,48 +198,77 @@ export default function ItemDetailScreen() {
   const resolvedPrimaryUri = primaryMedia
     ? resolvedPhotoMap[primaryMedia.id] || primaryMedia.thumbnailUri || primaryMedia.uri
     : undefined;
+  const viewerImages = media
+    .map((asset, idx) => ({
+      uri: resolvedPhotoMap[asset.id] || asset.uri || asset.thumbnailUri || '',
+      label: primaryMedia?.id === asset.id ? 'Principal' : `Foto #${idx + 1}`,
+    }))
+    .filter((entry) => Boolean(entry.uri));
+  const primaryViewerIndex = Math.max(
+    0,
+    media.findIndex((m) => m.id === primaryMedia?.id)
+  );
 
   const handleAddPhoto = async (useCamera: boolean) => {
     try {
       let uri = '';
+      let sourceWidth: number | undefined;
+      let sourceHeight: number | undefined;
       if (useCamera) {
         const perm = await ImagePicker.requestCameraPermissionsAsync();
         if (!perm.granted) {
-          showAppAlert('Permissão necessária', 'Autorize a câmera para fotografar o item.');
+          alertPermissionDenied({
+            title: 'Permissão necessária',
+            message: 'Autorize a câmera para fotografar o item.',
+            canAskAgain: perm.canAskAgain,
+          });
           return;
         }
         const shot = await ImagePicker.launchCameraAsync({
           mediaTypes: ['images'],
-          quality: 0.9,
+          quality: 1,
         });
         if (shot.canceled || !shot.assets?.[0]?.uri) return;
         uri = shot.assets[0].uri;
+        sourceWidth = shot.assets[0].width;
+        sourceHeight = shot.assets[0].height;
       } else {
         const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
         if (!perm.granted && Platform.OS !== 'web') {
-          showAppAlert('Permissão necessária', 'Autorize a galeria para adicionar fotos.');
+          alertPermissionDenied({
+            title: 'Permissão necessária',
+            message: 'Autorize a galeria para adicionar fotos.',
+            canAskAgain: perm.canAskAgain,
+          });
           return;
         }
         const picked = await ImagePicker.launchImageLibraryAsync({
           mediaTypes: ['images'],
-          quality: 0.9,
+          quality: 1,
         });
         if (picked.canceled || !picked.assets?.[0]?.uri) return;
         uri = picked.assets[0].uri;
+        sourceWidth = picked.assets[0].width;
+        sourceHeight = picked.assets[0].height;
       }
 
       setAddingPhoto(true);
       const processed = await processAndStoreImage(uri, {
         isPrimary: media.length === 0,
+        sourceWidth,
+        sourceHeight,
       });
 
-      setMedia((prev) => {
-        if (prev.some((m) => m.sha256 === processed.asset.sha256)) {
-          showAppAlert('Foto já adicionada', 'Esta foto já está vinculada a este item.');
-          return prev;
-        }
-        return [...prev, processed.asset];
-      });
+      if (media.some((m) => m.sha256 === processed.asset.sha256)) {
+        showAppAlert('Foto já adicionada', 'Esta foto já está vinculada a este item.');
+        return;
+      }
+
+      setMedia((prev) =>
+        prev.some((m) => m.sha256 === processed.asset.sha256)
+          ? prev
+          : [...prev, processed.asset]
+      );
     } catch (err) {
       showAppAlert(
         'Erro ao adicionar foto',
@@ -199,6 +307,7 @@ export default function ItemDetailScreen() {
     );
     const updated = {
       ...item,
+      collectionId: targetCollectionId || item.collectionId,
       status,
       codigoBarras: codigoBarras.trim() || undefined,
       customFields: normalizedFields,
@@ -209,7 +318,39 @@ export default function ItemDetailScreen() {
     };
     updated.searchTokens = buildItemSearchTokens(updated, template);
     await upsertItem(updated);
+    bypassUnsavedGuardRef.current = false;
     showAppAlert('Atualizado!', `"${updated.displayTitle}" foi salvo.`);
+  };
+
+  const handleDuplicateItem = async () => {
+    const now = new Date().toISOString();
+    const normalizedFields = normalizeCustomFieldsForTemplate(
+      customFields as Record<string, unknown>,
+      template
+    );
+    const cloned = {
+      ...item,
+      id: `item_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      collectionId: targetCollectionId || item.collectionId,
+      status: item.status === 'in_collection' ? ('duplicate_trade' as ItemStatus) : status,
+      codigoBarras: codigoBarras.trim() || undefined,
+      customFields: normalizedFields,
+      acquisition: { ...acquisition },
+      media: media.map((m) => ({ ...m })),
+      displayTitle: buildItemDisplayTitle(normalizedFields, template),
+      createdAt: now,
+      updatedAt: now,
+    };
+    cloned.searchTokens = buildItemSearchTokens(cloned, template);
+    await upsertItem(cloned);
+    bypassUnsavedGuardRef.current = true;
+    showAppAlert(
+      'Item duplicado!',
+      `Cópia de "${cloned.displayTitle}" criada como ${
+        cloned.status === 'duplicate_trade' ? 'Repetida p/ Troca' : 'novo item'
+      }.`
+    );
+    router.replace({ pathname: '/item/[id]', params: { id: cloned.id } });
   };
 
   const handleShareCard = async () => {
@@ -229,6 +370,7 @@ export default function ItemDetailScreen() {
           text: 'Excluir',
           style: 'destructive',
           onPress: async () => {
+            bypassUnsavedGuardRef.current = true;
             await deleteItem(item.id);
             router.replace('/');
           },
@@ -238,8 +380,18 @@ export default function ItemDetailScreen() {
   };
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
-      <ScrollView contentContainerStyle={styles.scrollContent}>
+    <SafeAreaView
+      edges={['top', 'left', 'right']}
+      style={[styles.safe, { backgroundColor: colors.background }]}
+    >
+      <KeyboardAvoidingView
+        style={styles.safe}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+        >
         <View style={styles.innerContainer}>
           <CollectorShareCard
             ref={shareCardRef}
@@ -247,6 +399,9 @@ export default function ItemDetailScreen() {
             collection={collection}
             template={template}
             resolvedPhotoUri={resolvedPrimaryUri}
+            onPressPhoto={
+              viewerImages.length > 0 ? () => setViewerIndex(primaryViewerIndex) : undefined
+            }
           />
 
           <View style={styles.actionRow}>
@@ -257,6 +412,18 @@ export default function ItemDetailScreen() {
               <Text style={[styles.primaryBtnText, { color: colors.primaryText }]}>
                 Exportar / Compartilhar Card
               </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              testID="detail-duplicate-btn"
+              onPress={handleDuplicateItem}
+              style={[
+                styles.secondaryBtn,
+                { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+              ]}
+            >
+              <Ionicons name="copy-outline" size={16} color={colors.text} />
+              <Text style={[styles.secondaryBtnText, { color: colors.text }]}>Duplicar</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -318,7 +485,7 @@ export default function ItemDetailScreen() {
               <View style={styles.loadingRow}>
                 <ActivityIndicator color={colors.primary} />
                 <Text style={[styles.metaNote, { color: colors.textSecondary }]}>
-                  Processando thumbnail e hash SHA-256...
+                  Salvando foto em alta qualidade...
                 </Text>
               </View>
             ) : null}
@@ -343,7 +510,16 @@ export default function ItemDetailScreen() {
                         },
                       ]}
                     >
-                      <Image source={{ uri: thumb }} style={styles.mediaThumb} />
+                      <TouchableOpacity
+                        activeOpacity={0.85}
+                        onPress={() => setViewerIndex(idx)}
+                      >
+                        <Image
+                          source={{ uri: thumb }}
+                          style={styles.mediaThumb}
+                          resizeMode="contain"
+                        />
+                      </TouchableOpacity>
                       <Text style={[styles.mediaBadge, { color: isMain ? colors.primary : colors.textMuted }]}>
                         {isMain ? '★ Principal' : `Foto #${idx + 1}`}
                       </Text>
@@ -388,6 +564,48 @@ export default function ItemDetailScreen() {
               { backgroundColor: colors.surface, borderColor: colors.border },
             ]}
           >
+            {collections.length > 1 ? (
+              <View style={styles.collectionPickerBlock}>
+                <Text style={[styles.metaNote, { color: colors.textSecondary, fontWeight: '700' }]}>
+                  Coleção do Item
+                </Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.collectionPickerRow}
+                >
+                  {collections.map((col) => {
+                    const active = targetCollectionId === col.id;
+                    return (
+                      <TouchableOpacity
+                        key={col.id}
+                        testID={`detail-move-col-${col.id}`}
+                        onPress={() => setTargetCollectionId(col.id)}
+                        style={[
+                          styles.miniBtn,
+                          {
+                            backgroundColor: active ? colors.primarySoft : colors.surfaceElevated,
+                            borderColor: active ? colors.primary : colors.border,
+                            paddingVertical: 6,
+                            paddingHorizontal: 10,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.miniBtnText,
+                            { color: active ? colors.primary : colors.textSecondary },
+                          ]}
+                        >
+                          {col.name}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            ) : null}
+
             <DynamicItemForm
               template={template}
               customFields={customFields}
@@ -406,20 +624,32 @@ export default function ItemDetailScreen() {
             <TouchableOpacity
               testID="detail-save-btn"
               onPress={handleSaveChanges}
-              style={[styles.saveFullBtn, { backgroundColor: colors.primary }]}
+              style={[
+                styles.saveFullBtn,
+                { backgroundColor: hasUnsavedChanges ? colors.warning : colors.primary },
+              ]}
             >
               <Text style={[styles.primaryBtnText, { color: colors.primaryText }]}>
-                Salvar Alterações
+                {hasUnsavedChanges ? 'Salvar Alterações • Pendente' : 'Salvar Alterações'}
               </Text>
             </TouchableOpacity>
           </View>
         </View>
       </ScrollView>
+      </KeyboardAvoidingView>
 
       <BarcodeScannerModal
         visible={scannerVisible}
         onClose={() => setScannerVisible(false)}
         onBarcodeDetected={(code) => setCodigoBarras(code)}
+      />
+
+      <ImageViewerModal
+        visible={viewerIndex !== null}
+        images={viewerImages}
+        initialIndex={viewerIndex ?? 0}
+        title={item.displayTitle}
+        onClose={() => setViewerIndex(null)}
       />
     </SafeAreaView>
   );
@@ -465,7 +695,7 @@ const styles = StyleSheet.create({
     gap: 6,
     alignItems: 'center',
   },
-  mediaThumb: { width: 110, height: 110, borderRadius: 8 },
+  mediaThumb: { width: 96, height: 128, borderRadius: 8 },
   mediaBadge: { fontSize: 11, fontWeight: '800' },
   mediaBtnsRow: { flexDirection: 'row', gap: 6, flexWrap: 'wrap', justifyContent: 'center' },
   miniBtn: {
@@ -476,5 +706,7 @@ const styles = StyleSheet.create({
   },
   miniBtnText: { fontSize: 11, fontWeight: '700' },
   box: { borderWidth: 1, borderRadius: 14, padding: 14, gap: 12 },
+  collectionPickerBlock: { gap: 6 },
+  collectionPickerRow: { gap: 6 },
   saveFullBtn: { borderRadius: 12, paddingVertical: 13, alignItems: 'center' },
 });

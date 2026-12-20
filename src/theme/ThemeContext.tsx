@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as NavigationBar from 'expo-navigation-bar';
 import { Platform } from 'react-native';
 import {
   DEFAULT_THEME_PRESET_ID,
@@ -83,6 +84,13 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     () => resolveKatalogoTheme(themePresetId, themeMode),
     [themePresetId, themeMode]
   );
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    try {
+      NavigationBar.setStyle(theme.isDark ? 'light' : 'dark');
+    } catch {}
+  }, [theme.isDark]);
 
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;

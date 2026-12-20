@@ -30,7 +30,7 @@ export interface AiProviderConfig {
 export const DEFAULT_AI_PROVIDER_MODELS: Record<AiProviderId, string> = {
   gemini: 'gemini-flash-lite-latest',
   openrouter: 'google/gemma-4-31b-it:free',
-  groq: 'qwen/qwen3.8-27b',
+  groq: 'meta-llama/llama-4-scout-17b-16e-instruct',
   ollama: 'llama3.2-vision',
   offline: 'local-heuristic-v1',
 };
@@ -40,7 +40,10 @@ export const AI_PROVIDER_FALLBACK_MODELS: Record<
   string[]
 > = {
   gemini: ['gemini-flash-lite-latest', 'gemini-2.5-flash', 'gemini-flash-latest'],
-  groq: ['qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
+  groq: [
+    'meta-llama/llama-4-scout-17b-16e-instruct',
+    'meta-llama/llama-4-maverick-17b-128e-instruct',
+  ],
   openrouter: [
     'google/gemma-4-31b-it:free',
     'google/gemma-4-26b-a4b-it:free',
@@ -84,6 +87,8 @@ export type BatchQueueItemStatus =
 export interface BatchQueueItem {
   queueId: string;
   sourceUri: string;
+  sourceWidth?: number;
+  sourceHeight?: number;
   fileName?: string;
   status: BatchQueueItemStatus;
   mediaAsset?: ItemMediaAsset;

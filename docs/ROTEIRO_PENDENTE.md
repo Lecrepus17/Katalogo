@@ -1,5 +1,8 @@
 # 🗺️ Roteiro de Configuração Manual — Katalogo (Retomar Depois)
 
+> [!TIP]
+> **Novo guia completo e simplificado disponível:** consulte [`docs/ROTEIRO_CONFIGURACAO_CONTA.md`](./ROTEIRO_CONFIGURACAO_CONTA.md) para o passo a passo atualizado do Google Cloud (Android + Web SHA-1), deploy da Edge Function corrigida no Supabase e a lista exata de dados públicos para passar ao build do APK.
+
 Este guia reúne tudo o que depende de contas externas, segredos de servidor ou dispositivo físico. Marque cada `[ ]` conforme for concluindo.
 
 > [!CAUTION]

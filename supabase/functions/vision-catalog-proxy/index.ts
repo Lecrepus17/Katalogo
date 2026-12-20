@@ -45,9 +45,8 @@ const GEMINI_FALLBACK_MODELS = [
 ];
 
 const GROQ_FALLBACK_MODELS = [
-  'qwen/qwen3.8-27b',
-  'openai/gpt-oss-120b',
-  'openai/gpt-oss-20b',
+  'meta-llama/llama-4-scout-17b-16e-instruct',
+  'meta-llama/llama-4-maverick-17b-128e-instruct',
 ];
 
 const OPENROUTER_FALLBACK_MODELS = [
@@ -158,7 +157,7 @@ async function callGeminiWithFallbacks(params: {
           body,
           signal:
             typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-              ? AbortSignal.timeout(15000)
+              ? AbortSignal.timeout(25000)
               : undefined,
         });
       } catch (fetchErr) {
@@ -251,7 +250,7 @@ async function callOpenAiCompatibleWithFallbacks(params: {
         }),
         signal:
           typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-            ? AbortSignal.timeout(15000)
+            ? AbortSignal.timeout(25000)
             : undefined,
       });
     } catch (fetchErr) {

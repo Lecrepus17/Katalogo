@@ -1,17 +1,18 @@
 import React from 'react';
-import { Image, StyleSheet, Text, View } from 'react-native';
+import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../theme';
 import { CatalogItem, Collection, CollectionTemplate } from '../types/collection';
 import { STATUS_LABELS } from './CatalogItemCard';
 
-const KATALOGO_LOGO = require('../../assets/icon.png');
+const KATALOGO_LOGO = require('../../assets/favicon.png');
 
 interface CollectorShareCardProps {
   item: CatalogItem;
   collection: Collection;
   template: CollectionTemplate;
   resolvedPhotoUri?: string;
+  onPressPhoto?: () => void;
 }
 
 /**
@@ -20,7 +21,7 @@ interface CollectorShareCardProps {
 export const CollectorShareCard = React.forwardRef<
   React.ComponentRef<typeof View>,
   CollectorShareCardProps
->(({ item, collection, template, resolvedPhotoUri }, ref) => {
+>(({ item, collection, template, resolvedPhotoUri, onPressPhoto }, ref) => {
     const { colors, tokens } = useTheme();
     const uri = resolvedPhotoUri || item.media[0]?.uri || item.media[0]?.thumbnailUri;
     const accent = collection.accentColor || template.accentColor || colors.primary;
@@ -54,13 +55,27 @@ export const CollectorShareCard = React.forwardRef<
           </Text>
         </View>
 
-        <View style={[styles.photoBox, { backgroundColor: colors.surface }]}>
-          {uri ? (
-            <Image source={{ uri }} style={styles.photo} resizeMode="cover" />
-          ) : (
-            <Ionicons name={template.icon as any} size={52} color={accent} />
-          )}
-        </View>
+        {onPressPhoto && uri ? (
+          <TouchableOpacity
+            testID="detail-hero-photo-btn"
+            activeOpacity={0.9}
+            onPress={onPressPhoto}
+            style={[styles.photoBox, { backgroundColor: colors.surface }]}
+          >
+            <Image source={{ uri }} style={styles.photo} resizeMode="contain" />
+            <View style={styles.zoomBadge}>
+              <Ionicons name="expand-outline" size={14} color="#F8FAFC" />
+            </View>
+          </TouchableOpacity>
+        ) : (
+          <View style={[styles.photoBox, { backgroundColor: colors.surface }]}>
+            {uri ? (
+              <Image source={{ uri }} style={styles.photo} resizeMode="contain" />
+            ) : (
+              <Ionicons name={template.icon as any} size={52} color={accent} />
+            )}
+          </View>
+        )}
 
         <Text style={[styles.title, { color: colors.text }]}>{item.displayTitle}</Text>
 
@@ -130,11 +145,26 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   photoBox: {
-    height: 180,
+    width: '100%',
+    aspectRatio: 3 / 4,
+    maxHeight: 380,
+    padding: 6,
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
+    position: 'relative',
+  },
+  zoomBadge: {
+    position: 'absolute',
+    right: 8,
+    bottom: 8,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: 'rgba(15, 23, 42, 0.72)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   photo: {
     width: '100%',

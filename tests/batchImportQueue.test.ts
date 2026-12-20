@@ -108,3 +108,131 @@ test('processa lote com retry em erro 429, detecta duplicata por hash SHA-256 e 
   assert.equal(built[0].customFields.sabor, 'Ultra Rosa');
   assert.equal(built[1].customFields.sabor, 'Ultra Violet');
 });
+
+test('remove item da fila, trata fallback offline vazio como erro e permite reanalisar item individual', async () => {
+  let attemptCount = 0;
+  const queue = new BatchImportQueue({
+    sleep: async () => {},
+    processImage: async (uri) => ({
+      asset: {
+        id: `m_${uri}`,
+        sha256: `sha_${uri}`,
+        uri,
+        thumbnailUri: `${uri}_thumb`,
+        mimeType: 'image/jpeg',
+        createdAt: '2026-12-20T00:00:00.000Z',
+      },
+      visionBase64: 'AAAA',
+      deduplicatedFromExisting: false,
+    }),
+    analyzePhoto: async () => {
+      attemptCount++;
+      if (attemptCount === 1) {
+        return {
+          customFields: {},
+          tags: ['offline'],
+          confiancaIa: 0,
+          providerUsed: 'offline',
+          fallbackUsed: true,
+          notes: 'IA indisponível',
+        };
+      }
+      return {
+        customFields: { marca: 'Monster Energy', sabor: 'Pipeline Punch', volumeMl: 473 },
+        tags: ['energetico'],
+        confiancaIa: 0.92,
+        providerUsed: 'gemini',
+      };
+    },
+  });
+
+  const added = queue.enqueuePhotos([
+    { uri: 'file:///lote_1.jpg', fileName: 'lote_1.jpg' },
+    { uri: 'file:///lote_2.jpg', fileName: 'lote_2.jpg' },
+  ]);
+
+  // Remove segundo item antes de iniciar processamento
+  queue.removeItem(added[1].queueId);
+  assert.equal(queue.getItems().length, 1);
+
+  await queue.start({
+    collectionId: 'col_1',
+    template: BEVERAGE_CAN_TEMPLATE,
+    config: BASE_CONFIG,
+    existingItems: [],
+  });
+
+  // Fallback offline vazio não deve aparecer como ready_for_review com 30%
+  assert.equal(queue.getItems()[0].status, 'error');
+  assert.ok(queue.getItems()[0].errorMessage?.includes('Reanalisar'));
+
+  // Reanálise individual recupera o item
+  await queue.reanalyzeItem(added[0].queueId, {
+    collectionId: 'col_1',
+    template: BEVERAGE_CAN_TEMPLATE,
+    config: BASE_CONFIG,
+    existingItems: [],
+  });
+
+  assert.equal(queue.getItems()[0].status, 'ready_for_review');
+  assert.equal(queue.getItems()[0].draftFields.sabor, 'Pipeline Punch');
+  // Libera visionBase64 da RAM após concluir análise
+  assert.equal(queue.getItems()[0].visionBase64, undefined);
+
+  // Roundtrip exportPersistableState -> hydrate preserva rascunhos sem base64
+  const exported = queue.exportPersistableState();
+  assert.equal(exported.length, 1);
+  assert.equal(exported[0].visionBase64, undefined);
+
+  const restoredQueue = new BatchImportQueue({
+    sleep: async () => {},
+    processImage: async (uri) => ({
+      asset: {
+        id: `m_${uri}`,
+        sha256: `sha_${uri}`,
+        uri,
+        thumbnailUri: `${uri}_thumb`,
+        mimeType: 'image/jpeg',
+        createdAt: '2026-12-20T00:00:00.000Z',
+      },
+      visionBase64: 'RELOADED',
+      deduplicatedFromExisting: false,
+    }),
+    analyzePhoto: async () => ({
+      customFields: { marca: 'Monster Energy', sabor: 'Pacific Punch', volumeMl: 473 },
+      tags: ['energetico'],
+      confiancaIa: 0.95,
+      providerUsed: 'gemini',
+    }),
+  });
+  restoredQueue.hydrate([
+    ...exported,
+    {
+      queueId: 'bq_interrupted',
+      sourceUri: 'file:///interrupted.jpg',
+      status: 'analyzing',
+      draftFields: {},
+      draftTags: [],
+      draftStatus: 'in_collection',
+      attempts: 1,
+      approved: false,
+      visionBase64: 'SHOULD_BE_STRIPPED',
+    },
+  ]);
+
+  const hydratedItems = restoredQueue.getItems();
+  assert.equal(hydratedItems.length, 2);
+  assert.equal(hydratedItems[0].draftFields.sabor, 'Pipeline Punch');
+  assert.equal(hydratedItems[1].status, 'queued');
+  assert.equal(hydratedItems[1].visionBase64, undefined);
+
+  // Reanálise funciona mesmo após visionBase64 ter sido liberado da memória
+  await restoredQueue.reanalyzeItem(hydratedItems[0].queueId, {
+    collectionId: 'col_1',
+    template: BEVERAGE_CAN_TEMPLATE,
+    config: BASE_CONFIG,
+    existingItems: [],
+  });
+  assert.equal(restoredQueue.getItems()[0].draftFields.sabor, 'Pacific Punch');
+  assert.equal(restoredQueue.getItems()[0].visionBase64, undefined);
+});

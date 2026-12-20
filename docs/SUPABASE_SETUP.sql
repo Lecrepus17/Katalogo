@@ -7,7 +7,12 @@ create table if not exists public.katalogo_backups (
   updated_at timestamptz not null default now()
 );
 
--- Exemplo básico de políticas (ajuste conforme sua política de autenticação RLS):
+-- Exemplo básico de políticas para uso pessoal inicial.
+-- ⚠️ IMPORTANTE DE SEGURANÇA (Produção / Multi-dispositivo):
+-- As políticas abaixo com `using (true)` permitem leitura/escrita para qualquer cliente com a `anon key`.
+-- Antes de usar em produção:
+--   1. Substitua a `Chave de Sync` padrão ('default_collector') nos Ajustes por um token aleatório longo (ex.: UUID/32+ chars).
+--   2. Ou habilite Supabase Auth e restrinja RLS para o usuário autenticado (ex.: `using (auth.uid() = owner_id)`).
 alter table public.katalogo_backups enable row level security;
 
 create policy "katalogo_backups_select" on public.katalogo_backups
@@ -18,3 +23,7 @@ create policy "katalogo_backups_upsert" on public.katalogo_backups
 
 create policy "katalogo_backups_update" on public.katalogo_backups
   for update using (true);
+
+-- Exemplo recomendado caso adicione uma coluna `owner_id uuid references auth.users(id)`:
+-- create policy "katalogo_backups_owner_all" on public.katalogo_backups
+--   for all using (auth.uid() = owner_id) with check (auth.uid() = owner_id);

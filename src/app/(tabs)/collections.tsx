@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import {
+  KeyboardAvoidingView,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -8,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useApp } from '../../context/AppContext';
 import {
@@ -19,9 +22,15 @@ import { useTheme } from '../../theme';
 import {
   Collection,
   CollectionPresetId,
+  ItemStatus,
   TemplateFieldDefinition,
 } from '../../types/collection';
 import { showAppAlert } from '../../utils/alert';
+import {
+  buildShareableItemListText,
+  shareFormattedTextList,
+} from '../../utils/listShareExport';
+import { stripAccentsAndNormalize } from '../../utils/normalization';
 
 function parseCustomFieldsInput(rawText: string): TemplateFieldDefinition[] {
   return rawText
@@ -43,20 +52,44 @@ function parseCustomFieldsInput(rawText: string): TemplateFieldDefinition[] {
 }
 
 export default function CollectionsAndStatsScreen() {
+  const router = useRouter();
   const { colors } = useTheme();
   const {
     collections,
     customTemplates,
     allItems,
+    activeItems,
     activeCollection,
     activeTemplate,
     activeStats,
     setActiveCollection,
+    requestShelfFilter,
     createCollection,
     updateCollection,
     deleteCollection,
     updateCustomTemplate,
   } = useApp();
+
+  const handleJumpToShelfFacet = (facetKey: string, rawLabel: string) => {
+    const cleaned =
+      facetKey === 'volumeMl' ? rawLabel.replace(/\s*mL$/i, '').trim() : rawLabel;
+    requestShelfFilter(facetKey, stripAccentsAndNormalize(cleaned));
+    router.push('/(tabs)');
+  };
+
+  const handleShareStatusList = async (status: ItemStatus) => {
+    const text = buildShareableItemListText({
+      collectionName: activeCollection.name,
+      items: activeItems,
+      template: activeTemplate,
+      filterStatus: status,
+    });
+    const label = status === 'wishlist' ? 'Wishlist' : 'Repetidas para Troca';
+    const res = await shareFormattedTextList(`${label} - ${activeCollection.name}`, text);
+    if (!res.ok || Platform.OS === 'web') {
+      showAppAlert(res.ok ? `${label} pronta!` : 'Atenção', res.message);
+    }
+  };
 
   // Criação de coleção
   const [newName, setNewName] = useState('');
@@ -183,7 +216,7 @@ export default function CollectionsAndStatsScreen() {
     const isLast = collections.length <= 1;
     const detailMsg = isLast
       ? `Deseja excluir "${col.name}" (${count} item(ns))? Como é sua única coleção, uma nova prateleira vazia será criada automaticamente.`
-      : `Deseja excluir "${col.name}" e seus ${count} item(ns)? Essa exclusão será registrada nos tombstones do sync.`;
+      : `Deseja excluir "${col.name}" e seus ${count} item(ns)? Todos os itens desta coleção também serão removidos.`;
 
     showAppAlert('Excluir coleção?', detailMsg, [
       { text: 'Cancelar', style: 'cancel' },
@@ -199,8 +232,18 @@ export default function CollectionsAndStatsScreen() {
   };
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
-      <ScrollView contentContainerStyle={styles.scrollContent}>
+    <SafeAreaView
+      edges={['top', 'left', 'right']}
+      style={[styles.safe, { backgroundColor: colors.background }]}
+    >
+      <KeyboardAvoidingView
+        style={styles.safe}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+        >
         <View style={styles.innerContainer}>
           <Text style={[styles.pageTitle, { color: colors.text }]}>
             Estatísticas & Multi-Coleção
@@ -253,25 +296,76 @@ export default function CollectionsAndStatsScreen() {
               </Text>
             ) : null}
 
+            <View style={styles.rowActionsWrap}>
+              <TouchableOpacity
+                testID="collections-share-wishlist-btn"
+                onPress={() => handleShareStatusList('wishlist')}
+                style={[
+                  styles.smallBtn,
+                  { backgroundColor: colors.warningSoft, borderColor: colors.warning },
+                ]}
+              >
+                <Text style={[styles.smallBtnText, { color: colors.warning }]}>
+                  Compartilhar Wishlist ({activeStats.wishlistCount})
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                testID="collections-share-trades-btn"
+                onPress={() => handleShareStatusList('duplicate_trade')}
+                style={[
+                  styles.smallBtn,
+                  { backgroundColor: colors.infoSoft, borderColor: colors.info },
+                ]}
+              >
+                <Text style={[styles.smallBtnText, { color: colors.info }]}>
+                  Compartilhar Repetidas ({activeStats.duplicateTradeCount})
+                </Text>
+              </TouchableOpacity>
+            </View>
+
             {activeStats.topBrands.length > 0 ? (
               <View style={styles.rankSection}>
                 <Text style={[styles.rankTitle, { color: colors.textSecondary }]}>
-                  Top Marcas ({activeTemplate.shortLabel})
+                  Top Marcas ({activeTemplate.shortLabel}) — toque para filtrar na Prateleira
                 </Text>
-                <View style={styles.chipsWrap}>
-                  {activeStats.topBrands.map((b) => (
-                    <View
-                      key={b.label}
-                      style={[
-                        styles.statChip,
-                        { backgroundColor: colors.primarySoft, borderColor: colors.primary },
-                      ]}
-                    >
-                      <Text style={[styles.statChipText, { color: colors.primary }]}>
-                        {b.label}: {b.count}
-                      </Text>
-                    </View>
-                  ))}
+                <View style={styles.barsList}>
+                  {activeStats.topBrands.map((b) => {
+                    const max = activeStats.topBrands[0]?.count || 1;
+                    const pct = Math.max(8, Math.round((b.count / max) * 100));
+                    return (
+                      <TouchableOpacity
+                        key={b.label}
+                        testID={`stat-brand-bar-${stripAccentsAndNormalize(b.label)}`}
+                        onPress={() => handleJumpToShelfFacet('marca', b.label)}
+                        style={styles.barItem}
+                      >
+                        <View style={styles.barLabelRow}>
+                          <Text style={[styles.barLabel, { color: colors.text }]} numberOfLines={1}>
+                            {b.label}
+                          </Text>
+                          <Text style={[styles.barCount, { color: colors.primary }]}>
+                            {b.count}
+                          </Text>
+                        </View>
+                        <View
+                          style={[
+                            styles.barTrack,
+                            { backgroundColor: colors.surfaceElevated },
+                          ]}
+                        >
+                          <View
+                            style={[
+                              styles.barFill,
+                              {
+                                width: `${pct}%` as any,
+                                backgroundColor: colors.primary,
+                              },
+                            ]}
+                          />
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
                 </View>
               </View>
             ) : null}
@@ -279,22 +373,46 @@ export default function CollectionsAndStatsScreen() {
             {activeStats.byVolume.length > 0 ? (
               <View style={styles.rankSection}>
                 <Text style={[styles.rankTitle, { color: colors.textSecondary }]}>
-                  Distribuição por Volume
+                  Distribuição por Volume — toque para filtrar na Prateleira
                 </Text>
-                <View style={styles.chipsWrap}>
-                  {activeStats.byVolume.map((v) => (
-                    <View
-                      key={v.label}
-                      style={[
-                        styles.statChip,
-                        { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
-                      ]}
-                    >
-                      <Text style={[styles.statChipText, { color: colors.text }]}>
-                        {v.label}: {v.count}
-                      </Text>
-                    </View>
-                  ))}
+                <View style={styles.barsList}>
+                  {activeStats.byVolume.map((v) => {
+                    const max = Math.max(...activeStats.byVolume.map((x) => x.count), 1);
+                    const pct = Math.max(8, Math.round((v.count / max) * 100));
+                    return (
+                      <TouchableOpacity
+                        key={v.label}
+                        testID={`stat-volume-bar-${stripAccentsAndNormalize(v.label)}`}
+                        onPress={() => handleJumpToShelfFacet('volumeMl', v.label)}
+                        style={styles.barItem}
+                      >
+                        <View style={styles.barLabelRow}>
+                          <Text style={[styles.barLabel, { color: colors.text }]} numberOfLines={1}>
+                            {v.label}
+                          </Text>
+                          <Text style={[styles.barCount, { color: colors.accent }]}>
+                            {v.count}
+                          </Text>
+                        </View>
+                        <View
+                          style={[
+                            styles.barTrack,
+                            { backgroundColor: colors.surfaceElevated },
+                          ]}
+                        >
+                          <View
+                            style={[
+                              styles.barFill,
+                              {
+                                width: `${pct}%` as any,
+                                backgroundColor: colors.accent,
+                              },
+                            ]}
+                          />
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
                 </View>
               </View>
             ) : null}
@@ -588,6 +706,7 @@ export default function CollectionsAndStatsScreen() {
           </View>
         </View>
       </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
@@ -614,6 +733,14 @@ const styles = StyleSheet.create({
   metaNote: { fontSize: 12 },
   rankSection: { gap: 6 },
   rankTitle: { fontSize: 12, fontWeight: '700' },
+  rowActionsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  barsList: { gap: 8 },
+  barItem: { gap: 4 },
+  barLabelRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  barLabel: { fontSize: 12, fontWeight: '700', flex: 1 },
+  barCount: { fontSize: 12, fontWeight: '800' },
+  barTrack: { height: 8, borderRadius: 999, overflow: 'hidden' },
+  barFill: { height: '100%', borderRadius: 999 },
   chipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   statChip: {
     borderWidth: 1,

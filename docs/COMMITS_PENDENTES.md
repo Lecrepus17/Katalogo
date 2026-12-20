@@ -6,11 +6,26 @@ Registro das alterações prontas para commit no padrão **Conventional Commits*
 
 ## ⏳ Fila de Commits Pendentes
 
-*(Nenhum commit pendente na fila atual.)*
+*(Nenhum commit pendente na fila)*
 
 ---
 
 ## 📜 Histórico de Commits Recentes
+
+### ✅ 8. Blindagem APK Android, performance 170+ fotos, imagens sem corte, IA Vision, Modal de Atualização e UX (pré-v0.4.0):
+- **Título**: `feat(android,perf,media,vision,ui,tests,docs): prepara APK Android com modal de atualizacao, foto IA no mercado, CSV, ErrorBoundary e acoes em lote`
+- **Descrição**:
+  - Salva imagens principais em até `2048px` (`0.9` JPEG), thumbnails em `640px` (inclusive ao restaurar backups no nativo) e cópia compacta `visionBase64` (`1024px`) para IA mantendo deduplicação SHA-256
+  - Cria `ImageViewerModal` com zoom `1×/2×/3×` e duplo toque, e aplica moldura vertical `3:4` (`resizeMode="contain"`) sem corte em cards, detalhe e pré-visualizações
+  - Performance para 170+ fotos: virtualiza Prateleira (`FlatList` + `React.memo`) com ordenação offline, codifica Base64 em chunks Hermes-safe, remove temporários/fotos órfãs e persiste fila em lote liberando `visionBase64` da RAM
+  - Acabamento nativo Android: Tab Bar Edge-to-Edge (`useSafeAreaInsets`), remove `RECORD_AUDIO`, ativa ProGuard/Shrink Resources (`expo-build-properties`), troca ícone em runtime por `assets/favicon.png`, sincroniza `expo-navigation-bar`, adiciona `alertPermissionDenied` (`Linking.openSettings()`) e `KeyboardAvoidingView` + `keyboardShouldPersistTaps="handled"`
+  - UX e manutenção: lanterna + mira no `BarcodeScannerModal`, guarda de alterações não salvas e correção de alerta em `item/[id].tsx`, `AppUpdateService` + seção **Sobre o Aplicativo** e limpeza de fotos não utilizadas em Ajustes, e nota de segurança em `docs/SUPABASE_SETUP.sql`
+  - Corrige modelos multimodais do Groq (`llama-4-scout`/`maverick`) e timeout de `25s` no proxy Supabase, impede nomes genéricos de câmera/lote de virarem pista de sabor e trata fallback offline vazio como erro no lote
+  - Renomeia aba para `Catalogar`, cria fluxo guiado em 3 passos no Lote com barra de progresso real, status em português, botão **Remover** em cada card e **Reanalisar** individual
+  - Limpa textos de dev no APK recolhendo opções técnicas em `Opções Avançadas`, adiciona suporte a `EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID` / `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`, configura os Client IDs públicos no `eas.json` / `.env.example`, corrige `getGoogleRedirectUri()` nativo Android (`com.katalogo.app:/oauthredirect`), cria `PRIVACY.md` e documenta passo a passo em `docs/ROTEIRO_CONFIGURACAO_CONTA.md`
+  - Evoluções de uso real & resiliência: "Já Tenho?" por Foto IA + `expo-haptics`, `expo-keep-awake` no Lote/ZIP/Sync, `AppErrorBoundary` global com export de emergência, rotas `oauthredirect.tsx` e `+not-found.tsx`, modo **Grade ↔ Lista**, filtros **Sem foto** / **Sem código**, seleção múltipla com ações em lote na Prateleira, duplicar/mover item no detalhe, barras de estatísticas clicáveis e compartilhar Wishlist/Repetidas, saúde do backup, exportação `.csv` e auto-sync Google Drive ao abrir
+  - Sistema de atualizações (padrão OrdoCompanion): `AppUpdateCheckerService` (`version.json` + fallback GitHub Releases API, pré-lançamentos SemVer, dispensa 24h, `forceUpdate`/`minVersion`, fallback resiliente para `releases/latest`), pop-up modal global `UpdateNotificationModal` (com `BackHandler`, tema dual e guarda Web/PWA), checagem automática ao abrir o app nativo e seção **Sobre o Aplicativo** em Ajustes com badge `Nova vX.Y.Z` e botão **Abrir Última Release**
+  - Validação: `npm run test:all` verde (`tsc --noEmit` limpo, 49/49 testes passando)
 
 ### ✅ Preparação da Release v0.3.0 (versionCode 3):
 ```bash

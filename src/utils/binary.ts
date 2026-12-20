@@ -7,29 +7,41 @@ for (let i = 0; i < BASE64_CHARS.length; i++) {
 }
 
 /**
- * Converte Uint8Array em string Base64 em JS puro (100% compatível com Hermes Android, Web e Node).
+ * Converte Uint8Array em string Base64 em chunks em JS puro (evita concatenação O(n²) e pressão de GC no Hermes Android, Web e Node).
  */
 export function uint8ArrayToBase64(bytes: Uint8Array): string {
-  let out = '';
   const len = bytes.length;
-  let i = 0;
+  if (len === 0) return '';
 
-  while (i < len) {
-    const b0 = bytes[i++];
-    const hasB1 = i < len;
-    const b1 = hasB1 ? bytes[i++] : 0;
-    const hasB2 = i < len;
-    const b2 = hasB2 ? bytes[i++] : 0;
+  const CHUNK_SIZE = 12288; // múltiplo de 3 (3 * 4096) para evitar padding intermediário
+  const chunks: string[] = [];
 
-    const triplet = (b0 << 16) | (b1 << 8) | b2;
+  for (let start = 0; start < len; start += CHUNK_SIZE) {
+    const end = Math.min(start + CHUNK_SIZE, len);
+    const part: string[] = [];
+    let i = start;
 
-    out += BASE64_CHARS[(triplet >>> 18) & 63];
-    out += BASE64_CHARS[(triplet >>> 12) & 63];
-    out += hasB1 ? BASE64_CHARS[(triplet >>> 6) & 63] : '=';
-    out += hasB2 ? BASE64_CHARS[triplet & 63] : '=';
+    while (i < end) {
+      const b0 = bytes[i++];
+      const hasB1 = i < end;
+      const b1 = hasB1 ? bytes[i++] : 0;
+      const hasB2 = i < end;
+      const b2 = hasB2 ? bytes[i++] : 0;
+
+      const triplet = (b0 << 16) | (b1 << 8) | b2;
+
+      part.push(
+        BASE64_CHARS[(triplet >>> 18) & 63] +
+          BASE64_CHARS[(triplet >>> 12) & 63] +
+          (hasB1 ? BASE64_CHARS[(triplet >>> 6) & 63] : '=') +
+          (hasB2 ? BASE64_CHARS[triplet & 63] : '=')
+      );
+    }
+
+    chunks.push(part.join(''));
   }
 
-  return out;
+  return chunks.join('');
 }
 
 /**

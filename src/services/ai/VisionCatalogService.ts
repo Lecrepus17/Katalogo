@@ -90,13 +90,65 @@ export function validateProviderConfig(config: AiProviderConfig): {
   }
   return {
     ok: false,
-    reason: `Configure o Proxy Seguro Supabase (padrão sem .env) ou informe sua chave pessoal de API para ${config.provider}.`,
+    reason: `Configure o serviço de IA ou informe uma chave pessoal de API para ${config.provider}.`,
   };
 }
 
 /**
- * Motor de heurística 100% offline: extrai pistas do nome do arquivo (ex: "monster_ultra_473ml.jpg"),
- * aproveita marcas/volumes frequentes da coleção e garante catalogação funcional sem internet.
+ * Identifica nomes genéricos gerados por câmera/galeria/lote (ex.: "camera.jpg", "IMG_20261220_152010.jpg",
+ * "lote_1.jpg", "1000038122.jpg", UUIDs) para evitar que virem pistas falsas de sabor ou nome no fallback/prompt.
+ */
+export function isGenericMediaFilename(rawName?: string): boolean {
+  if (!rawName || typeof rawName !== 'string') return true;
+  const withoutExt = rawName.replace(/\.[a-z0-9]{2,5}$/i, '').trim();
+  if (!withoutExt) return true;
+  const normalized = withoutExt.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!normalized) return true;
+
+  const exactGeneric = new Set([
+    'camera',
+    'galeria',
+    'gallery',
+    'photo',
+    'foto',
+    'image',
+    'imagem',
+    'lote',
+    'capture',
+    'captura',
+    'screenshot',
+    'untitled',
+    'temp',
+    'tmp',
+    'file',
+    'arquivo',
+    'download',
+  ]);
+  if (exactGeneric.has(normalized)) return true;
+
+  // Padrão UUID
+  if (/^[0-9a-f]{8} [0-9a-f]{4} [0-9a-f]{4} [0-9a-f]{4} [0-9a-f]{12}$/.test(normalized)) {
+    return true;
+  }
+  // Apenas números, espaços ou datas curtas (ex.: "1000038122", "20261220 152010")
+  if (/^[\d\s]+$/.test(normalized)) return true;
+  // Prefixos comuns de câmera/WhatsApp/lote seguidos apenas por números/datas/WA
+  if (
+    /^(?:img|pxl|dcim|dsc|vid|mvimg|lote|foto|photo|image|imagem|screenshot|capture|whatsapp image|received|wa)(?:\s+(?:wa|\d+))*$/.test(
+      normalized
+    )
+  ) {
+    return true;
+  }
+  // Nome curto com apenas um prefixo genérico + token alfanumérico curto sem palavras reais
+  if (/^(?:img|dsc|pxl)\s+[a-z0-9]{1,3}\d+$/.test(normalized)) return true;
+
+  return false;
+}
+
+/**
+ * Motor de heurística 100% offline: extrai pistas do nome do arquivo apenas quando for descritivo
+ * (ex: "monster_ultra_473ml.jpg"), ignorando nomes genéricos de câmera/galeria.
  */
 export function extractOfflineHeuristics(params: {
   template: CollectionTemplate;
@@ -108,10 +160,13 @@ export function extractOfflineHeuristics(params: {
   const fields: Record<string, CustomFieldValue> = {};
   const tags: string[] = ['offline'];
 
-  const cleanHint = fileNameHint
-    .replace(/\.[a-z0-9]{2,5}$/i, '')
-    .replace(/[_-]+/g, ' ')
-    .trim();
+  const isGenericName = isGenericMediaFilename(fileNameHint);
+  const cleanHint = isGenericName
+    ? ''
+    : fileNameHint
+        .replace(/\.[a-z0-9]{2,5}$/i, '')
+        .replace(/[_-]+/g, ' ')
+        .trim();
 
   if (template.presetId === 'preset_beverage_cans') {
     const normHint = stripAccentsAndNormalize(cleanHint);
@@ -132,19 +187,21 @@ export function extractOfflineHeuristics(params: {
     ];
 
     let detectedBrand = '';
-    for (const token of knownTokens) {
-      if (normHint.includes(token)) {
-        detectedBrand = normalizeBrandName(token);
-        break;
-      }
-    }
-
-    if (!detectedBrand && existingItems.length > 0) {
-      for (const item of existingItems) {
-        const b = item.customFields.marca;
-        if (typeof b === 'string' && normHint.includes(stripAccentsAndNormalize(b))) {
-          detectedBrand = b;
+    if (normHint) {
+      for (const token of knownTokens) {
+        if (normHint.includes(token)) {
+          detectedBrand = normalizeBrandName(token);
           break;
+        }
+      }
+
+      if (!detectedBrand && existingItems.length > 0) {
+        for (const item of existingItems) {
+          const b = item.customFields.marca;
+          if (typeof b === 'string' && normHint.includes(stripAccentsAndNormalize(b))) {
+            detectedBrand = b;
+            break;
+          }
         }
       }
     }
@@ -153,7 +210,9 @@ export function extractOfflineHeuristics(params: {
       fields.marca = detectedBrand;
     }
 
-    const volMatch = cleanHint.match(/(\d{3,4})\s*ml|\b(269|310|330|350|355|473|500)\b/i);
+    const volMatch = cleanHint
+      ? cleanHint.match(/(\d{3,4})\s*ml|\b(269|310|330|350|355|473|500)\b/i)
+      : null;
     if (volMatch) {
       const ml = normalizeVolumeMl(volMatch[1] || volMatch[2]);
       if (ml) fields.volumeMl = ml;
@@ -181,13 +240,13 @@ export function extractOfflineHeuristics(params: {
   return {
     customFields: fields,
     tags,
-    confiancaIa: filledCount >= 2 ? 0.55 : 0.3,
+    confiancaIa: filledCount >= 2 ? 0.55 : filledCount === 1 ? 0.3 : 0,
     providerUsed: 'offline',
     fallbackUsed: Boolean(fallbackReason),
     notes: fallbackReason
-      ? `Fallback offline ativado (${fallbackReason}). Revise os campos antes de salvar.`
+      ? `IA indisponível no momento (${fallbackReason}). Preencha ou revise os campos manualmente.`
       : filledCount > 0
-      ? 'Extraído localmente via heurística offline; revise os campos antes de salvar.'
+      ? 'Sugestão local a partir do nome do arquivo; revise os campos antes de salvar.'
       : 'Modo offline ativo: preencha os campos manualmente.',
   };
 }

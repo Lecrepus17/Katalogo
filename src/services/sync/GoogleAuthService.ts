@@ -54,6 +54,7 @@ export function getGoogleRedirectUri(): string {
   return AuthSession.makeRedirectUri({
     scheme: 'com.katalogo.app',
     path: 'oauthredirect',
+    native: 'com.katalogo.app:/oauthredirect',
   });
 }
 
@@ -99,7 +100,7 @@ export async function authenticateWithGoogleDrive(
     return {
       ok: false,
       message:
-        'Configure o Google OAuth Client ID (ou EXPO_PUBLIC_GOOGLE_CLIENT_ID) antes de conectar com o Google Drive.',
+        'A conexão com o Google Drive ainda não foi configurada neste dispositivo. Abra Ajustes → Opções Avançadas se quiser informar um Client ID manual.',
     };
   }
 
@@ -324,7 +325,7 @@ export async function refreshGoogleAccessToken(params: {
       ok: false,
       requiresReauth: isRevoked,
       message: isRevoked
-        ? 'O Refresh Token do Google expirou ou foi revogado. Toque em "Reconectar Google" (dica: publique a tela OAuth como "Em produção" no Google Cloud para evitar expiração em 7 dias).'
+        ? 'Sua sessão do Google expirou ou foi revogada. Toque em "Reconectar Google" para entrar novamente.'
         : `Não foi possível renovar a sessão Google agora: ${rawMsg}`,
     };
   }
@@ -466,6 +467,6 @@ export async function ensureValidGoogleAccessToken(params: {
     refreshed: false,
     requiresReauth: true,
     message:
-      'Seu token temporário do Google expirou. Toque em "Conectar com Google (OAuth)" para renovar.',
+      'Sua sessão do Google expirou. Toque em "Conectar Google Drive" para entrar novamente.',
   };
 }

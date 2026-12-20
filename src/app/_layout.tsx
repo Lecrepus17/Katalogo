@@ -3,11 +3,14 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { AppProvider } from '../context/AppContext';
+import { AppErrorBoundary } from '../components/AppErrorBoundary';
+import { UpdateNotificationModal } from '../components/UpdateNotificationModal';
+import { AppProvider, useApp } from '../context/AppContext';
 import { ThemeProvider, useTheme } from '../theme';
 
 function RootNavigator() {
   const { colors, theme } = useTheme();
+  const { updateModalVisible, updateInfo, dismissUpdate } = useApp();
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
@@ -29,6 +32,11 @@ function RootNavigator() {
           }}
         />
       </Stack>
+      <UpdateNotificationModal
+        visible={updateModalVisible}
+        updateInfo={updateInfo}
+        onDismiss={dismissUpdate}
+      />
     </View>
   );
 }
@@ -36,11 +44,13 @@ function RootNavigator() {
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
-      <ThemeProvider>
-        <AppProvider>
-          <RootNavigator />
-        </AppProvider>
-      </ThemeProvider>
+      <AppErrorBoundary>
+        <ThemeProvider>
+          <AppProvider>
+            <RootNavigator />
+          </AppProvider>
+        </ThemeProvider>
+      </AppErrorBoundary>
     </SafeAreaProvider>
   );
 }

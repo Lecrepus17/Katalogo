@@ -59,10 +59,23 @@ for (const [key, val] of globalsToSet) {
 // Armazenamento em memória para AsyncStorage e SecureStore
 const asyncStorageMap = new Map<string, string>();
 export const mockSecureStoreMap = new Map<string, string>();
-const mockFileSystemFiles = new Map<string, string>();
+export const mockFileSystemFiles = new Map<string, string>();
 export const mockShareCalls: Array<{ url: string; options?: any }> = [];
 export const mockAlertCalls: Array<{ title: string; message?: string }> = [];
 export const mockAuthSessionCalls: Array<{ kind: string; config: any }> = [];
+export const mockLinkingCalls: Array<{ method: string; url?: string }> = [];
+export const mockNavBarStyles: string[] = [];
+export const mockHapticCalls: Array<{ method: string; arg: string }> = [];
+export const mockKeepAwakeCalls: Array<{ method: string; tag?: string }> = [];
+export const mockTextShareCalls: Array<{ title?: string; message?: string }> = [];
+export let mockCameraPermissionState = { granted: false, canAskAgain: true };
+
+export function setMockCameraPermission(state: { granted: boolean; canAskAgain?: boolean }) {
+  mockCameraPermissionState = {
+    granted: state.granted,
+    canAskAgain: state.canAskAgain ?? true,
+  };
+}
 
 export const mockRouter = {
   push: (href: any) => mockRouter.history.push({ action: 'push', href }),
@@ -91,6 +104,12 @@ export function resetAllTestMocks(): void {
   mockShareCalls.length = 0;
   mockAlertCalls.length = 0;
   mockAuthSessionCalls.length = 0;
+  mockLinkingCalls.length = 0;
+  mockNavBarStyles.length = 0;
+  mockHapticCalls.length = 0;
+  mockKeepAwakeCalls.length = 0;
+  mockTextShareCalls.length = 0;
+  mockCameraPermissionState = { granted: false, canAskAgain: true };
   mockRouter.reset();
   setMockPlatform('web');
 }
@@ -170,6 +189,17 @@ Module.prototype.require = function (id: string) {
         mockFileSystemFiles.set(uri, content);
       },
       readAsStringAsync: async (uri: string) => mockFileSystemFiles.get(uri) || '',
+      readDirectoryAsync: async (dirUri: string) => {
+        const prefix = dirUri.endsWith('/') ? dirUri : `${dirUri}/`;
+        const names: string[] = [];
+        for (const key of mockFileSystemFiles.keys()) {
+          if (key.startsWith(prefix)) {
+            const rest = key.slice(prefix.length);
+            if (rest && !rest.includes('/')) names.push(rest);
+          }
+        }
+        return names;
+      },
       deleteAsync: async (uri: string) => {
         mockFileSystemFiles.delete(uri);
       },
@@ -179,13 +209,16 @@ Module.prototype.require = function (id: string) {
   if (id === 'expo-image-manipulator') {
     return {
       SaveFormat: { JPEG: 'jpeg', PNG: 'png', WEBP: 'webp' },
-      manipulateAsync: async (uri: string, actions: Array<{ resize?: { width?: number } }>) => {
-        const width = actions?.[0]?.resize?.width || 320;
-        const b64 = Buffer.from(`${uri}:${width}`).toString('base64');
+      manipulateAsync: async (
+        uri: string,
+        actions: Array<{ resize?: { width?: number; height?: number } }>
+      ) => {
+        const size = actions?.[0]?.resize?.width || actions?.[0]?.resize?.height || 1024;
+        const b64 = Buffer.from(`${uri}:${size}`).toString('base64');
         return {
-          uri: `file:///mock-cache/${width}_${b64.slice(0, 8)}.jpg`,
-          width,
-          height: width,
+          uri: `file:///mock-cache/${size}_${b64.slice(0, 8)}.jpg`,
+          width: actions?.[0]?.resize?.width || size,
+          height: actions?.[0]?.resize?.height || size,
           base64: b64,
         };
       },
@@ -201,12 +234,80 @@ Module.prototype.require = function (id: string) {
     };
   }
 
+  if (id === 'expo-constants') {
+    const mockConstants = {
+      expoConfig: {
+        name: 'Katalogo',
+        version: '0.3.0',
+        android: {
+          package: 'com.katalogo.app',
+          versionCode: 3,
+        },
+      },
+    };
+    return { __esModule: true, default: mockConstants, ...mockConstants };
+  }
+
+  if (id === 'expo-linking') {
+    return {
+      openSettings: async () => {
+        mockLinkingCalls.push({ method: 'openSettings' });
+      },
+      openURL: async (url: string) => {
+        mockLinkingCalls.push({ method: 'openURL', url });
+      },
+      createURL: (p: string) => `com.katalogo.app://${p}`,
+    };
+  }
+
+  if (id === 'expo-haptics') {
+    return {
+      ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
+      NotificationFeedbackType: { Success: 'success', Warning: 'warning', Error: 'error' },
+      impactAsync: async (style: string) => {
+        mockHapticCalls.push({ method: 'impact', arg: style });
+      },
+      notificationAsync: async (kind: string) => {
+        mockHapticCalls.push({ method: 'notification', arg: kind });
+      },
+    };
+  }
+
+  if (id === 'expo-keep-awake') {
+    return {
+      activateKeepAwakeAsync: async (tag?: string) => {
+        mockKeepAwakeCalls.push({ method: 'activate', tag });
+      },
+      deactivateKeepAwake: async (tag?: string) => {
+        mockKeepAwakeCalls.push({ method: 'deactivate', tag });
+      },
+    };
+  }
+
+  if (id === 'expo-navigation-bar') {
+    const setStyle = (style: string) => {
+      mockNavBarStyles.push(style);
+    };
+    return {
+      __esModule: true,
+      NavigationBar: Object.assign(() => null, { setStyle, setHidden: () => {} }),
+      setStyle,
+    };
+  }
+
   if (id === 'expo-camera') {
     const React = require('react');
-    const { View } = require('react-native-web');
     return {
-      CameraView: (props: any) => React.createElement(View, { testID: 'mock-camera-view', ...props }),
-      useCameraPermissions: () => [{ granted: false }, async () => ({ granted: true })],
+      CameraView: (props: any) =>
+        React.createElement('div', {
+          'data-testid': 'mock-camera-view',
+          'data-torch': String(Boolean(props.enableTorch)),
+          style: { width: '100%', height: '100%' },
+        }),
+      useCameraPermissions: () => [
+        mockCameraPermissionState,
+        async () => ({ granted: true, canAskAgain: true }),
+      ],
     };
   }
 
@@ -264,8 +365,17 @@ Module.prototype.require = function (id: string) {
     return {
       AuthRequest: MockAuthRequest,
       ResponseType: { Token: 'token', Code: 'code' },
-      makeRedirectUri: ({ scheme, path: p }: { scheme?: string; path?: string } = {}) =>
-        `${scheme || 'com.katalogo.app'}://${p || 'oauthredirect'}`,
+      makeRedirectUri: ({
+        scheme,
+        path: p,
+        native,
+      }: { scheme?: string; path?: string; native?: string } = {}) => {
+        const RN = require('react-native-web');
+        if (native && RN?.Platform?.OS && RN.Platform.OS !== 'web') {
+          return native;
+        }
+        return `${scheme || 'com.katalogo.app'}://${p || 'oauthredirect'}`;
+      },
       exchangeCodeAsync: async (cfg: any) => {
         mockAuthSessionCalls.push({ kind: 'exchange_code', config: cfg });
         return {
@@ -292,6 +402,10 @@ Module.prototype.require = function (id: string) {
   if (id === 'expo-router') {
     return {
       useRouter: () => mockRouter,
+      useNavigation: () => ({
+        addListener: () => () => {},
+        dispatch: () => {},
+      }),
       useLocalSearchParams: () => mockRouter.params,
       usePathname: () => '/',
       Link: ({ children }: any) => children,
@@ -331,6 +445,19 @@ try {
     if (!RN.Alert) RN.Alert = {};
     RN.Alert.alert = (title: string, message?: string) => {
       mockAlertCalls.push({ title, message });
+    };
+    if (!RN.Share) RN.Share = {};
+    RN.Share.share = async (content: { title?: string; message?: string }) => {
+      mockTextShareCalls.push(content);
+      return { action: 'sharedAction' };
+    };
+    if (!RN.Linking) RN.Linking = {};
+    RN.Linking.canOpenURL = async () => true;
+    RN.Linking.openURL = async (url: string) => {
+      mockLinkingCalls.push({ method: 'openURL', url });
+    };
+    RN.Linking.openSettings = async () => {
+      mockLinkingCalls.push({ method: 'openSettings' });
     };
   }
 } catch {}

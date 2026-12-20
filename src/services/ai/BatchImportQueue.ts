@@ -18,11 +18,15 @@ import {
 import {
   ProcessedImageResult,
   processAndStoreImage,
+  readStoredMediaBase64,
 } from '../media/ImageStorageService';
 import { VisionCatalogService } from './VisionCatalogService';
 
 export interface BatchQueueDependencies {
-  processImage?: (uri: string) => Promise<ProcessedImageResult>;
+  processImage?: (
+    uri: string,
+    meta?: { width?: number; height?: number }
+  ) => Promise<ProcessedImageResult>;
   analyzePhoto?: (params: {
     imageBase64: string;
     mimeType?: string;
@@ -64,7 +68,13 @@ export class BatchImportQueue {
 
   constructor(deps?: BatchQueueDependencies) {
     this.deps = {
-      processImage: deps?.processImage || ((uri: string) => processAndStoreImage(uri)),
+      processImage:
+        deps?.processImage ||
+        ((uri: string, meta?: { width?: number; height?: number }) =>
+          processAndStoreImage(uri, {
+            sourceWidth: meta?.width,
+            sourceHeight: meta?.height,
+          })),
       analyzePhoto:
         deps?.analyzePhoto || ((params) => VisionCatalogService.analyzeItemPhoto(params)),
       sleep: deps?.sleep || defaultSleep,
@@ -128,11 +138,13 @@ export class BatchImportQueue {
   }
 
   public enqueuePhotos(
-    photos: Array<{ uri: string; fileName?: string }>
+    photos: Array<{ uri: string; fileName?: string; width?: number; height?: number }>
   ): BatchQueueItem[] {
     const added: BatchQueueItem[] = photos.map((photo, idx) => ({
       queueId: `bq_${Date.now()}_${Math.random().toString(36).slice(2, 7)}_${idx}`,
       sourceUri: photo.uri,
+      sourceWidth: photo.width,
+      sourceHeight: photo.height,
       fileName: photo.fileName,
       status: 'queued',
       draftFields: {},
@@ -144,6 +156,28 @@ export class BatchImportQueue {
     this.items.push(...added);
     this.notify();
     return added;
+  }
+
+  public exportPersistableState(): BatchQueueItem[] {
+    return this.items.map((item) => ({
+      ...item,
+      status:
+        item.status === 'hashing' || item.status === 'analyzing' ? 'queued' : item.status,
+      visionBase64: undefined,
+    }));
+  }
+
+  public hydrate(savedItems: BatchQueueItem[]): void {
+    if (!Array.isArray(savedItems) || savedItems.length === 0) return;
+    this.isRunning = false;
+    this.isPaused = false;
+    this.items = savedItems.map((item) => ({
+      ...item,
+      status:
+        item.status === 'hashing' || item.status === 'analyzing' ? 'queued' : item.status,
+      visionBase64: undefined,
+    }));
+    this.notify();
   }
 
   public clearCompletedOrAll(onlyApprovedOrSkipped = false): void {
@@ -245,6 +279,7 @@ export class BatchImportQueue {
     } else {
       target.approved = false;
       target.status = 'skipped';
+      target.visionBase64 = undefined;
     }
     this.notify();
   }
@@ -267,6 +302,198 @@ export class BatchImportQueue {
     this.notify();
   }
 
+  private isItemPresent(queueId: string): boolean {
+    return this.items.some((i) => i.queueId === queueId);
+  }
+
+  private async processSingleItem(
+    item: BatchQueueItem,
+    runningPool: CatalogItem[],
+    params: {
+      collectionId: string;
+      template: CollectionTemplate;
+      config: AiProviderConfig;
+    }
+  ): Promise<void> {
+    try {
+      item.status = 'hashing';
+      this.notify();
+
+      if (!item.mediaAsset || !item.visionBase64) {
+        let loadedBase64: string | null = null;
+        if (item.mediaAsset) {
+          loadedBase64 = await readStoredMediaBase64(item.mediaAsset).catch(() => null);
+        }
+        if (loadedBase64 && item.mediaAsset) {
+          if (!this.isItemPresent(item.queueId)) return;
+          item.visionBase64 = loadedBase64;
+        } else {
+          const processed = await this.deps.processImage(item.sourceUri, {
+            width: item.sourceWidth,
+            height: item.sourceHeight,
+          });
+          if (!this.isItemPresent(item.queueId)) return;
+          item.mediaAsset = processed.asset;
+          item.visionBase64 = processed.visionBase64;
+        }
+      }
+
+      // Deduplicação instantânea por SHA-256 antes mesmo de gastar token de IA
+      const hashDuplicate = detectDuplicatesAndSimilars(
+        {
+          sha256List: item.mediaAsset ? [item.mediaAsset.sha256] : [],
+          customFields: {},
+        },
+        runningPool,
+        params.template
+      );
+
+      if (hashDuplicate.verdict === 'exact_owned') {
+        item.duplicateReport = hashDuplicate;
+        item.status = 'duplicate_detected';
+        item.approved = false;
+        item.visionBase64 = undefined;
+        this.notify();
+        return;
+      }
+
+      item.status = 'analyzing';
+      this.notify();
+
+      let extraction: VisionExtractionResult | null = null;
+      let lastError: unknown;
+      const maxAttempts = Math.max(1, params.config.batchMaxRetries || 3);
+
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        if (this.isPaused || !this.isItemPresent(item.queueId)) break;
+        item.attempts = attempt;
+        try {
+          extraction = await this.deps.analyzePhoto({
+            imageBase64: item.visionBase64 || '',
+            mimeType: item.mediaAsset?.mimeType || 'image/jpeg',
+            template: params.template,
+            config: params.config,
+            existingItems: runningPool,
+            fileNameHint: item.fileName,
+          });
+          break;
+        } catch (err) {
+          lastError = err;
+          if (attempt < maxAttempts && isRetryableError(err)) {
+            const backoff = Math.max(100, (params.config.batchDelayMs || 300) * attempt);
+            await this.deps.sleep(backoff);
+            continue;
+          }
+          throw err;
+        }
+      }
+
+      if (!this.isItemPresent(item.queueId)) return;
+
+      if (this.isPaused) {
+        item.status = 'queued';
+        this.notify();
+        return;
+      }
+
+      if (!extraction) {
+        throw lastError || new Error('Falha ao extrair metadados da imagem.');
+      }
+
+      const filledFieldsCount = Object.keys(extraction.customFields || {}).length;
+      if (
+        extraction.fallbackUsed &&
+        extraction.providerUsed === 'offline' &&
+        filledFieldsCount === 0
+      ) {
+        item.extracted = extraction;
+        item.status = 'error';
+        item.approved = false;
+        item.visionBase64 = undefined;
+        item.errorMessage =
+          'A IA não conseguiu ler esta foto agora. Toque em "Reanalisar" ou preencha em "Editar".';
+        return;
+      }
+
+      item.extracted = extraction;
+      item.draftFields = extraction.customFields;
+      item.draftBarcode = extraction.codigoBarras;
+      item.draftTags = extraction.tags;
+      item.errorMessage = undefined;
+      item.visionBase64 = undefined;
+
+      const report = detectDuplicatesAndSimilars(
+        {
+          codigoBarras: item.draftBarcode,
+          sha256List: item.mediaAsset ? [item.mediaAsset.sha256] : [],
+          customFields: item.draftFields,
+        },
+        runningPool,
+        params.template
+      );
+
+      item.duplicateReport = report;
+      item.status =
+        report.verdict === 'exact_owned' ? 'duplicate_detected' : 'ready_for_review';
+      item.approved = false;
+
+      // Adiciona rascunho virtual ao pool para detectar duplicatas dentro do mesmo lote
+      const syntheticTitle = buildItemDisplayTitle(item.draftFields, params.template);
+      runningPool.push({
+        id: `batch_virtual_${item.queueId}`,
+        collectionId: params.collectionId,
+        templateId: params.template.id,
+        displayTitle: syntheticTitle,
+        status: 'in_collection',
+        codigoBarras: item.draftBarcode,
+        tags: item.draftTags,
+        customFields: item.draftFields,
+        media: item.mediaAsset ? [item.mediaAsset] : [],
+        searchTokens: [],
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      if (!this.isItemPresent(item.queueId)) return;
+      item.status = 'error';
+      item.visionBase64 = undefined;
+      item.errorMessage = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  /**
+   * Reanalisa um único item da fila (ex.: após erro ou fallback offline).
+   */
+  public async reanalyzeItem(
+    queueId: string,
+    params: {
+      collectionId: string;
+      template: CollectionTemplate;
+      config: AiProviderConfig;
+      existingItems: CatalogItem[];
+    }
+  ): Promise<void> {
+    if (this.isRunning) return;
+    const target = this.items.find((i) => i.queueId === queueId);
+    if (!target) return;
+
+    this.isRunning = true;
+    this.isPaused = false;
+    target.status = 'queued';
+    target.errorMessage = undefined;
+    target.extracted = undefined;
+    target.approved = false;
+    this.notify();
+
+    const runningPool: CatalogItem[] = [...params.existingItems];
+    try {
+      await this.processSingleItem(target, runningPool, params);
+    } finally {
+      this.isRunning = false;
+      this.notify();
+    }
+  }
+
   /**
    * Inicia o processamento sequencial da fila respeitando rate-limits, retry e pausa.
    */
@@ -283,122 +510,17 @@ export class BatchImportQueue {
 
     // Pool acumulativo: acervo existente + itens já analisados no mesmo lote
     const runningPool: CatalogItem[] = [...params.existingItems];
+    const processedIds = new Set<string>();
 
     try {
-      for (const item of this.items) {
-        if (this.isPaused) break;
-        if (item.status !== 'queued') continue;
+      while (!this.isPaused) {
+        const item = this.items.find(
+          (candidate) => candidate.status === 'queued' && !processedIds.has(candidate.queueId)
+        );
+        if (!item) break;
+        processedIds.add(item.queueId);
 
-        try {
-          item.status = 'hashing';
-          this.notify();
-
-          if (!item.mediaAsset || !item.visionBase64) {
-            const processed = await this.deps.processImage(item.sourceUri);
-            item.mediaAsset = processed.asset;
-            item.visionBase64 = processed.visionBase64;
-          }
-
-          // Deduplicação instantânea por SHA-256 antes mesmo de gastar token de IA
-          const hashDuplicate = detectDuplicatesAndSimilars(
-            {
-              sha256List: item.mediaAsset ? [item.mediaAsset.sha256] : [],
-              customFields: {},
-            },
-            runningPool,
-            params.template
-          );
-
-          if (hashDuplicate.verdict === 'exact_owned') {
-            item.duplicateReport = hashDuplicate;
-            item.status = 'duplicate_detected';
-            item.approved = false;
-            this.notify();
-            continue;
-          }
-
-          item.status = 'analyzing';
-          this.notify();
-
-          let extraction: VisionExtractionResult | null = null;
-          let lastError: unknown;
-          const maxAttempts = Math.max(1, params.config.batchMaxRetries || 3);
-
-          for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-            if (this.isPaused) break;
-            item.attempts = attempt;
-            try {
-              extraction = await this.deps.analyzePhoto({
-                imageBase64: item.visionBase64 || '',
-                mimeType: item.mediaAsset?.mimeType || 'image/jpeg',
-                template: params.template,
-                config: params.config,
-                existingItems: runningPool,
-                fileNameHint: item.fileName,
-              });
-              break;
-            } catch (err) {
-              lastError = err;
-              if (attempt < maxAttempts && isRetryableError(err)) {
-                const backoff = Math.max(100, (params.config.batchDelayMs || 300) * attempt);
-                await this.deps.sleep(backoff);
-                continue;
-              }
-              throw err;
-            }
-          }
-
-          if (this.isPaused) {
-            item.status = 'queued';
-            this.notify();
-            break;
-          }
-
-          if (!extraction) {
-            throw lastError || new Error('Falha ao extrair metadados da imagem.');
-          }
-
-          item.extracted = extraction;
-          item.draftFields = extraction.customFields;
-          item.draftBarcode = extraction.codigoBarras;
-          item.draftTags = extraction.tags;
-
-          const report = detectDuplicatesAndSimilars(
-            {
-              codigoBarras: item.draftBarcode,
-              sha256List: item.mediaAsset ? [item.mediaAsset.sha256] : [],
-              customFields: item.draftFields,
-            },
-            runningPool,
-            params.template
-          );
-
-          item.duplicateReport = report;
-          item.status =
-            report.verdict === 'exact_owned' ? 'duplicate_detected' : 'ready_for_review';
-          item.approved = false;
-
-          // Adiciona rascunho virtual ao pool para detectar duplicatas dentro do mesmo lote
-          const syntheticTitle = buildItemDisplayTitle(item.draftFields, params.template);
-          runningPool.push({
-            id: `batch_virtual_${item.queueId}`,
-            collectionId: params.collectionId,
-            templateId: params.template.id,
-            displayTitle: syntheticTitle,
-            status: 'in_collection',
-            codigoBarras: item.draftBarcode,
-            tags: item.draftTags,
-            customFields: item.draftFields,
-            media: item.mediaAsset ? [item.mediaAsset] : [],
-            searchTokens: [],
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-          });
-        } catch (err) {
-          item.status = 'error';
-          item.errorMessage = err instanceof Error ? err.message : String(err);
-        }
-
+        await this.processSingleItem(item, runningPool, params);
         this.notify();
 
         if (!this.isPaused && params.config.batchDelayMs > 0) {

@@ -9,6 +9,7 @@ import {
 import {
   authenticateWithGoogleDrive,
   ensureValidGoogleAccessToken,
+  getGoogleRedirectUri,
   isGoogleAccessTokenFresh,
   TOKEN_REFRESH_MARGIN_MS,
 } from '../src/services/sync/GoogleAuthService';
@@ -78,8 +79,9 @@ test('GoogleAuthService solicita access_type=offline, salva refresh_token e reno
   assert.equal(webRes.accessToken, 'mock_google_oauth_token_123');
   assert.ok(webRes.expiresAt && webRes.expiresAt > Date.now());
 
-  // 2. Android PKCE: solicita access_type=offline e recebe refresh_token permanente
+  // 2. Android PKCE: usa redirect URI de barra única (:/oauthredirect), solicita access_type=offline e recebe refresh_token permanente
   setMockPlatform('android');
+  assert.equal(getGoogleRedirectUri(), 'com.katalogo.app:/oauthredirect');
   const androidRes = await authenticateWithGoogleDrive('client-id-android.apps.googleusercontent.com');
   assert.equal(androidRes.ok, true);
   assert.equal(androidRes.accessToken, 'mock_google_pkce_token_456');

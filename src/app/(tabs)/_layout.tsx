@@ -1,10 +1,14 @@
 import React from 'react';
+import { Platform } from 'react-native';
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme';
 
 export default function TabsLayout() {
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
+  const bottomInset = Platform.OS === 'web' ? 0 : insets.bottom;
 
   return (
     <Tabs
@@ -15,8 +19,8 @@ export default function TabsLayout() {
         tabBarStyle: {
           backgroundColor: colors.surface,
           borderTopColor: colors.border,
-          height: 62,
-          paddingBottom: 8,
+          height: 58 + bottomInset,
+          paddingBottom: Math.max(8, bottomInset),
           paddingTop: 6,
         },
         tabBarLabelStyle: {
@@ -37,9 +41,9 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="check-add"
         options={{
-          title: 'Já Tenho?',
+          title: 'Catalogar',
           tabBarIcon: ({ color, size }) => (
-            <Ionicons name="scan-circle-outline" size={size} color={typeof color === 'string' ? color : colors.textMuted} />
+            <Ionicons name="add-circle-outline" size={size} color={typeof color === 'string' ? color : colors.textMuted} />
           ),
         }}
       />

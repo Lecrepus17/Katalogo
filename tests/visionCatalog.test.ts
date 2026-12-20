@@ -6,9 +6,11 @@ import { lookupBarcodeInCollection, mapOpenFoodFactsToFields } from '../src/serv
 import {
   VisionCatalogService,
   extractOfflineHeuristics,
+  isGenericMediaFilename,
   sanitizeApiKey,
   validateGeminiApiKey,
 } from '../src/services/ai/VisionCatalogService';
+import { AI_PROVIDER_FALLBACK_MODELS, DEFAULT_AI_PROVIDER_MODELS } from '../src/types/ai';
 import { parseVisionCatalogResponse } from '../src/services/ai/VisionJsonParser';
 import { buildVisionCatalogPrompt } from '../src/services/ai/VisionPromptBuilder';
 import { obfuscateSecret } from '../src/utils/secretObfuscator';
@@ -287,4 +289,46 @@ test('Edge Function vision-catalog-proxy executa fallback automático Gemini (42
   assert.equal(postJson.providerUsed, 'groq');
   assert.equal(postJson.fallbackUsed, true);
   assert.ok(postJson.rawText.includes('Mango Loco'));
+});
+
+test('ignora nomes genéricos de câmera/lote na heurística offline e no prompt + usa modelos Groq Vision válidos', () => {
+  const genericNames = [
+    'camera.jpg',
+    'galeria.jpg',
+    'lote_1.jpg',
+    'IMG_20261220_152010.jpg',
+    '1000038122.jpg',
+    'WhatsApp Image 2026-12-20.jpg',
+  ];
+
+  for (const name of genericNames) {
+    assert.equal(isGenericMediaFilename(name), true, `Esperava genérico: ${name}`);
+    const offline = extractOfflineHeuristics({
+      template: BEVERAGE_CAN_TEMPLATE,
+      fileNameHint: name,
+      fallbackReason: 'timeout',
+    });
+    assert.equal(Object.keys(offline.customFields).length, 0, `Não deveria preencher sabor para ${name}`);
+    assert.equal(offline.confiancaIa, 0);
+
+    const prompt = buildVisionCatalogPrompt({
+      template: BEVERAGE_CAN_TEMPLATE,
+      fileNameHint: name,
+    });
+    assert.equal(
+      prompt.userPrompt.includes('Pista opcional do nome do arquivo'),
+      false,
+      `Prompt não deveria incluir nome genérico ${name}`
+    );
+  }
+
+  // Nomes descritivos continuam funcionando normalmente
+  assert.equal(isGenericMediaFilename('monster_ultra_melancia_473ml.jpg'), false);
+  assert.equal(isGenericMediaFilename('IMG_monster_mango_473ml.jpg'), false);
+
+  // Modelos Groq configurados devem ser os multimodais válidos
+  assert.equal(DEFAULT_AI_PROVIDER_MODELS.groq, 'meta-llama/llama-4-scout-17b-16e-instruct');
+  assert.ok(
+    AI_PROVIDER_FALLBACK_MODELS.groq.includes('meta-llama/llama-4-maverick-17b-128e-instruct')
+  );
 });

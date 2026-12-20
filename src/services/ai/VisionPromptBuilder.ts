@@ -6,6 +6,47 @@ export interface VisionPromptContext {
   fileNameHint?: string;
 }
 
+function isDescriptiveFilename(rawName?: string): boolean {
+  if (!rawName || typeof rawName !== 'string') return false;
+  const withoutExt = rawName.replace(/\.[a-z0-9]{2,5}$/i, '').trim();
+  if (!withoutExt) return false;
+  const normalized = withoutExt.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!normalized) return false;
+  const exactGeneric = new Set([
+    'camera',
+    'galeria',
+    'gallery',
+    'photo',
+    'foto',
+    'image',
+    'imagem',
+    'lote',
+    'capture',
+    'captura',
+    'screenshot',
+    'untitled',
+    'temp',
+    'tmp',
+    'file',
+    'arquivo',
+    'download',
+  ]);
+  if (exactGeneric.has(normalized)) return false;
+  if (/^[0-9a-f]{8} [0-9a-f]{4} [0-9a-f]{4} [0-9a-f]{4} [0-9a-f]{12}$/.test(normalized)) {
+    return false;
+  }
+  if (/^[\d\s]+$/.test(normalized)) return false;
+  if (
+    /^(?:img|pxl|dcim|dsc|vid|mvimg|lote|foto|photo|image|imagem|screenshot|capture|whatsapp image|received|wa)(?:\s+(?:wa|\d+))*$/.test(
+      normalized
+    )
+  ) {
+    return false;
+  }
+  if (/^(?:img|dsc|pxl)\s+[a-z0-9]{1,3}\d+$/.test(normalized)) return false;
+  return true;
+}
+
 /**
  * Constrói o prompt multimodal JSON estrito guiado pelo CollectionTemplate ativo
  * e pelo vocabulário de marcas/linhas já existente na coleção para manter consistência em +170 itens.
@@ -87,7 +128,7 @@ export function buildVisionCatalogPrompt(context: VisionPromptContext): {
     );
   }
 
-  if (fileNameHint) {
+  if (fileNameHint && isDescriptiveFilename(fileNameHint)) {
     userLines.push(`Pista opcional do nome do arquivo original: "${fileNameHint}".`);
   }
 
