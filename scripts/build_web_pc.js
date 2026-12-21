@@ -91,6 +91,8 @@ function verifyWebDistArtifacts(distDir) {
     'icon.png',
     'oauthredirect.html',
     path.join('oauthredirect', 'index.html'),
+    path.join('privacy', 'index.html'),
+    path.join('terms', 'index.html'),
   ];
 
   const missing = [];

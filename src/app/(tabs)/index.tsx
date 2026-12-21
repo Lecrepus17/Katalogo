@@ -15,6 +15,7 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CatalogItemCard, STATUS_LABELS } from '../../components/CatalogItemCard';
+import { HorizontalScrollView } from '../../components/HorizontalScrollView';
 import { useApp } from '../../context/AppContext';
 import { useTheme } from '../../theme';
 import { CatalogItem, FacetOptionCount, ItemStatus } from '../../types/collection';
@@ -53,6 +54,7 @@ export default function ShelfScreen() {
     bulkMoveItemsToCollection,
     bulkDeleteItems,
     seedDemoBeverageCans,
+    openQuickSearch,
   } = useApp();
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -266,6 +268,17 @@ export default function ShelfScreen() {
 
         <View style={styles.headerActions}>
           <TouchableOpacity
+            testID="global-quick-search-btn"
+            onPress={openQuickSearch}
+            accessibilityLabel="Busca global (Ctrl+K)"
+            style={[
+              styles.iconBtn,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+          >
+            <Ionicons name="search-outline" size={18} color={colors.text} />
+          </TouchableOpacity>
+          <TouchableOpacity
             testID="theme-toggle-btn"
             onPress={toggleThemeMode}
             style={[
@@ -294,9 +307,7 @@ export default function ShelfScreen() {
 
       {/* Seletor rápido de coleção quando houver múltiplas */}
       {collections.length > 1 ? (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
+        <HorizontalScrollView
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.collectionsStrip}
         >
@@ -328,7 +339,7 @@ export default function ShelfScreen() {
               </TouchableOpacity>
             );
           })}
-        </ScrollView>
+        </HorizontalScrollView>
       ) : null}
 
       {/* Barra de Busca Instantânea 100% Offline */}
@@ -360,9 +371,7 @@ export default function ShelfScreen() {
       </View>
 
       {/* Chips de Status */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
+      <HorizontalScrollView
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.facetRow}
       >
@@ -453,15 +462,13 @@ export default function ShelfScreen() {
             Sem código
           </Text>
         </TouchableOpacity>
-      </ScrollView>
+      </HorizontalScrollView>
 
       {/* Ordenação Rápida Offline */}
       {activeItems.length > 1 ? (
         <View style={styles.facetGroup}>
           <Text style={[styles.facetTitle, { color: colors.textMuted }]}>Ordenar por</Text>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
+          <HorizontalScrollView
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.facetRow}
           >
@@ -491,7 +498,7 @@ export default function ShelfScreen() {
                 </TouchableOpacity>
               );
             })}
-          </ScrollView>
+          </HorizontalScrollView>
         </View>
       ) : null}
 
@@ -505,9 +512,7 @@ export default function ShelfScreen() {
             <Text style={[styles.facetTitle, { color: colors.textMuted }]}>
               {fieldDef?.label || facetKey}
             </Text>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
+            <HorizontalScrollView
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={styles.facetRow}
             >
@@ -536,7 +541,7 @@ export default function ShelfScreen() {
                   </TouchableOpacity>
                 );
               })}
-            </ScrollView>
+            </HorizontalScrollView>
           </View>
         );
       })}

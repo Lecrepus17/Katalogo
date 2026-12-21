@@ -15,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../theme';
 import { triggerHapticImpact } from '../utils/haptics';
+import { useWebEscapeClose } from '../utils/webKeyboardShortcuts';
 
 interface BarcodeScannerModalProps {
   visible: boolean;
@@ -32,6 +33,8 @@ export function BarcodeScannerModal({
   const [manualCode, setManualCode] = useState('');
   const [scannedOnce, setScannedOnce] = useState(false);
   const [torchEnabled, setTorchEnabled] = useState(false);
+
+  useWebEscapeClose(visible, onClose);
 
   useEffect(() => {
     if (!visible) {

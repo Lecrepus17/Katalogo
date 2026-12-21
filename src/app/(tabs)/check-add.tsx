@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -26,6 +26,7 @@ import {
   processAndStoreImage,
   readStoredMediaBase64,
 } from '../../services/media/ImageStorageService';
+import { startVoiceSearch } from '../../services/voice/VoiceSearchService';
 import { useTheme } from '../../theme';
 import { BatchQueueItemStatus } from '../../types/ai';
 import {
@@ -149,6 +150,51 @@ export default function CheckAndAddScreen() {
   const [marketPhotoBarcode, setMarketPhotoBarcode] = useState('');
   const [marketPhotoMedia, setMarketPhotoMedia] = useState<ItemMediaAsset[]>([]);
   const [marketPhotoStatus, setMarketPhotoStatus] = useState('');
+  const [voiceListening, setVoiceListening] = useState(false);
+  const [voiceHint, setVoiceHint] = useState('');
+  const stopVoiceRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      stopVoiceRef.current?.();
+      stopVoiceRef.current = null;
+    };
+  }, []);
+
+  const handleToggleVoiceSearch = async () => {
+    if (voiceListening) {
+      stopVoiceRef.current?.();
+      stopVoiceRef.current = null;
+      setVoiceListening(false);
+      setVoiceHint('');
+      return;
+    }
+
+    setVoiceHint('Preparando microfone...');
+    const stop = await startVoiceSearch({
+      onStart: () => {
+        setVoiceListening(true);
+        setVoiceHint('Ouvindo... fale marca, sabor ou volume.');
+      },
+      onPartial: (text) => {
+        setMarketQuery(text);
+      },
+      onResult: (text) => {
+        setMarketQuery(text);
+        if (marketPhotoReport) setMarketPhotoReport(null);
+        setVoiceHint(`Busca por voz: "${text}"`);
+      },
+      onError: (msg) => {
+        setVoiceListening(false);
+        setVoiceHint(msg);
+      },
+      onEnd: () => {
+        setVoiceListening(false);
+        stopVoiceRef.current = null;
+      },
+    });
+    stopVoiceRef.current = stop;
+  };
 
   // --- Estado Modo 2: Cadastro Único (Adicionar Foto + IA) ---
   const [draftFields, setDraftFields] = useState<Record<string, CustomFieldValue>>({});
@@ -892,7 +938,50 @@ export default function CheckAndAddScreen() {
                       Galeria
                     </Text>
                   </TouchableOpacity>
+
+                  <TouchableOpacity
+                    testID="market-voice-search-btn"
+                    onPress={handleToggleVoiceSearch}
+                    accessibilityLabel={
+                      voiceListening ? 'Parar busca por voz' : 'Buscar por voz'
+                    }
+                    style={[
+                      styles.secondaryBtn,
+                      {
+                        backgroundColor: voiceListening
+                          ? colors.dangerSoft
+                          : colors.surfaceElevated,
+                        borderColor: voiceListening ? colors.danger : colors.primary,
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name={voiceListening ? 'stop-circle-outline' : 'mic-outline'}
+                      size={16}
+                      color={voiceListening ? colors.danger : colors.primary}
+                    />
+                    <Text
+                      style={[
+                        styles.secondaryBtnText,
+                        { color: voiceListening ? colors.danger : colors.primary },
+                      ]}
+                    >
+                      {voiceListening ? 'Parar' : 'Voz'}
+                    </Text>
+                  </TouchableOpacity>
                 </View>
+
+                {voiceHint ? (
+                  <Text
+                    testID="market-voice-hint"
+                    style={[
+                      styles.metaNote,
+                      { color: voiceListening ? colors.primary : colors.textSecondary },
+                    ]}
+                  >
+                    {voiceHint}
+                  </Text>
+                ) : null}
 
                 {marketPhotoLoading ? (
                   <View style={styles.loadingRow}>

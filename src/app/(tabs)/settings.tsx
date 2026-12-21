@@ -17,8 +17,13 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { AppManualModal } from '../../components/AppManualModal';
+import { CatalogPdfExportModal } from '../../components/CatalogPdfExportModal';
+import { LegalDocumentModal } from '../../components/LegalDocumentModal';
+import { SupportCenterModal } from '../../components/SupportCenterModal';
 import { ThemeAppearanceSelector } from '../../components/ThemeAppearanceSelector';
 import { useApp } from '../../context/AppContext';
+import { LegalDocType } from '../../data/legalDocs';
 import { VisionCatalogService } from '../../services/ai/VisionCatalogService';
 import {
   appUpdateService,
@@ -51,6 +56,8 @@ export default function SettingsScreen() {
     activeCollection,
     activeTemplate,
     activeItems,
+    collections,
+    allItems,
     aiConfig,
     updateAiConfig,
     googleClientId,
@@ -70,6 +77,9 @@ export default function SettingsScreen() {
     exportBackupZip,
     importBackupZip,
     syncWithDrive,
+    deleteCloudDriveBackup,
+    syncStatus,
+    lastSyncMessage,
     syncWithSupabase,
     cleanupUnusedMedia,
     backupHealth,
@@ -77,9 +87,11 @@ export default function SettingsScreen() {
     setAutoSyncDriveOnOpen,
     updateInfo,
     checkForUpdates,
+    openOnboarding,
   } = useApp();
 
   const [syncingDrive, setSyncingDrive] = useState(false);
+  const [deletingCloudBackup, setDeletingCloudBackup] = useState(false);
   const [connectingOAuth, setConnectingOAuth] = useState(false);
   const [refreshingOAuth, setRefreshingOAuth] = useState(false);
   const [testingAi, setTestingAi] = useState(false);
@@ -88,14 +100,43 @@ export default function SettingsScreen() {
   const [cleaningMedia, setCleaningMedia] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [pdfModalVisible, setPdfModalVisible] = useState(false);
+  const [manualVisible, setManualVisible] = useState(false);
+  const [supportVisible, setSupportVisible] = useState(false);
+  const [legalDocOpen, setLegalDocOpen] = useState<LegalDocType | null>(null);
 
   const installedAppInfo = getInstalledAppInfo();
   useKeepScreenAwake(processingZip || syncingDrive, 'katalogo-backup-sync');
 
   const isGoogleConnected = Boolean(
-    googleAuthSession.accessToken || googleAuthSession.refreshToken
+    googleAuthSession.accessToken ||
+      googleAuthSession.refreshToken ||
+      googleAuthSession.brokerSessionHandle
   );
   const hasGoogleConfig = Boolean(googleClientId.trim());
+
+  const handleDeleteCloudBackup = () => {
+    showAppAlert(
+      'Excluir backup na nuvem?',
+      'Isso remove a pasta Katalogo_Backup do seu Google Drive. Seus dados locais neste aparelho permanecem intactos.',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Excluir',
+          style: 'destructive',
+          onPress: async () => {
+            setDeletingCloudBackup(true);
+            try {
+              const res = await deleteCloudDriveBackup();
+              showAppAlert(res.ok ? 'Backup removido' : 'Atenção', res.message);
+            } finally {
+              setDeletingCloudBackup(false);
+            }
+          },
+        },
+      ]
+    );
+  };
 
   const handleExportJson = async () => {
     const json = await exportBackupJson();
@@ -490,19 +531,54 @@ export default function SettingsScreen() {
               </TouchableOpacity>
 
               {isGoogleConnected ? (
-                <TouchableOpacity
-                  onPress={() => disconnectGoogleDrive()}
-                  style={[
-                    styles.secondaryBtn,
-                    { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
-                  ]}
-                >
-                  <Text style={[styles.secondaryBtnText, { color: colors.danger }]}>
-                    Desconectar
-                  </Text>
-                </TouchableOpacity>
+                <>
+                  <TouchableOpacity
+                    testID="drive-delete-cloud-btn"
+                    disabled={deletingCloudBackup}
+                    onPress={handleDeleteCloudBackup}
+                    style={[
+                      styles.secondaryBtn,
+                      { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+                    ]}
+                  >
+                    <Text style={[styles.secondaryBtnText, { color: colors.warning }]}>
+                      {deletingCloudBackup ? 'Removendo...' : 'Excluir Backup Nuvem'}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => disconnectGoogleDrive()}
+                    style={[
+                      styles.secondaryBtn,
+                      { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+                    ]}
+                  >
+                    <Text style={[styles.secondaryBtnText, { color: colors.danger }]}>
+                      Desconectar
+                    </Text>
+                  </TouchableOpacity>
+                </>
               ) : null}
             </View>
+
+            {lastSyncMessage ? (
+              <Text
+                testID="drive-sync-status-text"
+                style={[
+                  styles.metaNote,
+                  {
+                    color:
+                      syncStatus === 'error'
+                        ? colors.danger
+                        : syncStatus === 'success'
+                        ? colors.success
+                        : colors.textSecondary,
+                  },
+                ]}
+              >
+                {syncStatus === 'syncing' ? '↻ ' : syncStatus === 'success' ? '✓ ' : ''}
+                {lastSyncMessage}
+              </Text>
+            ) : null}
 
             <View style={styles.rowBetween}>
               <View style={styles.flex1}>
@@ -640,6 +716,19 @@ export default function SettingsScreen() {
               >
                 <Text style={[styles.secondaryBtnText, { color: colors.text }]}>
                   Exportar Planilha (.csv)
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                testID="settings-export-pdf-btn"
+                onPress={() => setPdfModalVisible(true)}
+                style={[
+                  styles.secondaryBtn,
+                  { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+                ]}
+              >
+                <Text style={[styles.secondaryBtnText, { color: colors.text }]}>
+                  Exportar Catálogo (.pdf)
                 </Text>
               </TouchableOpacity>
 
@@ -1225,10 +1314,126 @@ export default function SettingsScreen() {
                 </Text>
               </TouchableOpacity>
             </View>
+
+            <View style={styles.actionRow}>
+              <TouchableOpacity
+                testID="settings-open-manual-btn"
+                onPress={() => setManualVisible(true)}
+                style={[
+                  styles.secondaryBtn,
+                  styles.inlineIconBtn,
+                  { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+                ]}
+              >
+                <Ionicons name="book-outline" size={16} color={colors.primary} />
+                <Text style={[styles.secondaryBtnText, { color: colors.text }]}>
+                  Manual do Katalogo
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                testID="settings-open-support-btn"
+                onPress={() => setSupportVisible(true)}
+                style={[
+                  styles.secondaryBtn,
+                  styles.inlineIconBtn,
+                  { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+                ]}
+              >
+                <Ionicons name="help-buoy-outline" size={16} color={colors.primary} />
+                <Text style={[styles.secondaryBtnText, { color: colors.text }]}>
+                  Central de Suporte
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                testID="settings-open-onboarding-btn"
+                onPress={openOnboarding}
+                style={[
+                  styles.secondaryBtn,
+                  styles.inlineIconBtn,
+                  { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+                ]}
+              >
+                <Ionicons name="compass-outline" size={16} color={colors.textSecondary} />
+                <Text style={[styles.secondaryBtnText, { color: colors.text }]}>
+                  Rever Tour
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.actionRow}>
+              <TouchableOpacity
+                testID="settings-open-privacy-btn"
+                onPress={() => setLegalDocOpen('privacy')}
+                style={[
+                  styles.secondaryBtn,
+                  styles.inlineIconBtn,
+                  { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+                ]}
+              >
+                <Ionicons name="shield-checkmark-outline" size={16} color={colors.textSecondary} />
+                <Text style={[styles.secondaryBtnText, { color: colors.text }]}>
+                  Privacidade (LGPD)
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                testID="settings-open-terms-btn"
+                onPress={() => setLegalDocOpen('terms')}
+                style={[
+                  styles.secondaryBtn,
+                  styles.inlineIconBtn,
+                  { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+                ]}
+              >
+                <Ionicons name="document-text-outline" size={16} color={colors.textSecondary} />
+                <Text style={[styles.secondaryBtnText, { color: colors.text }]}>
+                  Termos de Serviço
+                </Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </ScrollView>
       </KeyboardAvoidingView>
+
+      <CatalogPdfExportModal
+        visible={pdfModalVisible}
+        onClose={() => setPdfModalVisible(false)}
+        collection={activeCollection}
+        template={activeTemplate}
+        items={activeItems}
+      />
+
+      <AppManualModal visible={manualVisible} onClose={() => setManualVisible(false)} />
+
+      <SupportCenterModal
+        visible={supportVisible}
+        onClose={() => setSupportVisible(false)}
+        supabaseUrl={supabaseConfig.url}
+        supabaseAnonKey={supabaseConfig.anonKey}
+        diagnostics={{
+          appVersion: installedAppInfo.version,
+          platform: Platform.OS,
+          collectionsCount: collections.length,
+          itemsCount: allItems.length,
+          activePresetId: activeTemplate.presetId || activeTemplate.id,
+          aiProvider: aiConfig.provider,
+          timestamp: new Date().toISOString(),
+        }}
+        onOpenPrivacy={() => {
+          setSupportVisible(false);
+          setLegalDocOpen('privacy');
+        }}
+      />
+
+      <LegalDocumentModal
+        visible={legalDocOpen !== null}
+        docType={legalDocOpen}
+        onClose={() => setLegalDocOpen(null)}
+        onChangeDocType={setLegalDocOpen}
+      />
     </SafeAreaView>
   );
 }

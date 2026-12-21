@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useWebEscapeClose } from '../utils/webKeyboardShortcuts';
 
 export interface ImageViewerItem {
   uri: string;
@@ -86,6 +87,8 @@ export function ImageViewerModal({
 
   return () => sub.remove();
   }, [visible, onClose]);
+
+  useWebEscapeClose(visible, onClose);
 
   const activeImage = images[currentIndex];
   const hasMultiple = images.length > 1;

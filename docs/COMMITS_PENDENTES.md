@@ -12,6 +12,16 @@ Registro das alterações prontas para commit no padrão **Conventional Commits*
 
 ## 📜 Histórico de Commits Recentes
 
+### ✅ 10. Paridade completa de funcionalidades com o OrdoCompanion (Segurança, Sync, Suporte, UX Desktop, PDF, Estúdio de Cards, Voz e Testes):
+- **Título**: `feat(sync,security,support,ux,export,voice,tests,docs): adiciona OAuth broker, sync reativo, suporte, onboarding, busca Ctrl+K, PDF, cards e voz`
+- **Descrição**:
+  - Segurança e nuvem: cofre seguro multiplataforma (`secureStorage.ts`), Edge Function `google-oauth-broker` (handle cifrado AES-256-GCM), `CloudSyncManager` reativo (debounce/lifecycle), `deleteCloudBackup` e páginas legais `/privacy` e `/terms` (rotas + HTML estático + modal)
+  - Suporte e triagem: Edge Function `support-webhook` (CORS, assinatura, sanitização e rate-limit Postgres), migration `20261221_support_rate_limits.sql`, `SupportService`, `SupportCenterModal` e CLI `scripts/discord_requests.js`
+  - UX Desktop/Mobile: `webKeyboardShortcuts` (`Ctrl+K` / pilha `Esc`), `webHistoryGuard`, `OnboardingModal`, `AppManualModal`, `QuickSearchModal` e `HorizontalScrollView`
+  - Exportações e compartilhamento: `expo-print` + `catalogPdfPrinter` / `CatalogPdfExportModal`, `svgCardRenderer` + `CardShareStudioModal` (`1:1`, `4:5`, `9:16`, privacidade), `clipboard.ts` e `compactSharing.ts` (`KATALOGO-TPL-v1:` / `KATALOGO-ITEM-v1:`)
+  - Busca por voz no Modo Mercado: `expo-speech-recognition` + `VoiceSearchService` + botão de microfone em `check-add.tsx`
+  - Qualidade, emulador e docs: scripts `iniciar_emulador_e_app.{ps1,bat}`, `docs/{MANUAL_DO_USUARIO,GUIA_ATUALIZACOES,GUIA_EMULADOR_E_BUILD_LOCAL,README}.md`, `README.md` e 5 novas suítes de testes (hardening de segurança, sync/suporte, UX/atalhos, exportações/voz e E2E — `68/68` verdes)
+
 ### ✅ 9. Correção de injeção PWA no build Web/PC (`output: "single"`):
 - **Título**: `fix(pwa): injeta metadados PWA e service worker no dist/index.html no modo single`
 - **Descrição**:

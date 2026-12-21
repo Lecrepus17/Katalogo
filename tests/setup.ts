@@ -40,6 +40,7 @@ const globalsToSet: Array<[string, any]> = [
   ['MutationObserver', win.MutationObserver],
   ['CSSStyleSheet', win.CSSStyleSheet],
   ['sessionStorage', win.sessionStorage],
+  ['localStorage', win.localStorage],
 ];
 
 for (const [key, val] of globalsToSet) {
@@ -59,6 +60,16 @@ for (const [key, val] of globalsToSet) {
 // Armazenamento em memória para AsyncStorage e SecureStore
 const asyncStorageMap = new Map<string, string>();
 export const mockSecureStoreMap = new Map<string, string>();
+export const mockPrintCalls: Array<{ kind: string; html?: string }> = [];
+export const mockSpeechCalls: Array<{ kind: string; arg?: any }> = [];
+
+export function getMockSecureStoreSnapshot(): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of mockSecureStoreMap.entries()) {
+    out[k] = v;
+  }
+  return out;
+}
 export const mockFileSystemFiles = new Map<string, string>();
 export const mockShareCalls: Array<{ url: string; options?: any }> = [];
 export const mockAlertCalls: Array<{ title: string; message?: string }> = [];
@@ -100,6 +111,12 @@ export function setMockPlatform(platform: 'web' | 'android' | 'ios') {
 export function resetAllTestMocks(): void {
   asyncStorageMap.clear();
   mockSecureStoreMap.clear();
+  mockPrintCalls.length = 0;
+  mockSpeechCalls.length = 0;
+  try {
+    win.sessionStorage.clear();
+    win.localStorage.clear();
+  } catch {}
   mockFileSystemFiles.clear();
   mockShareCalls.length = 0;
   mockAlertCalls.length = 0;
@@ -161,12 +178,67 @@ Module.prototype.require = function (id: string) {
 
   if (id === 'expo-secure-store') {
     return {
+      isAvailableAsync: async () => true,
       getItemAsync: async (k: string) => mockSecureStoreMap.get(k) ?? null,
       setItemAsync: async (k: string, v: string) => {
         mockSecureStoreMap.set(k, String(v));
       },
       deleteItemAsync: async (k: string) => {
         mockSecureStoreMap.delete(k);
+      },
+    };
+  }
+
+  if (id === 'expo-print') {
+    return {
+      printToFileAsync: async ({ html }: { html: string }) => {
+        mockPrintCalls.push({ kind: 'printToFile', html });
+        return { uri: 'file:///mock-cache/katalogo_catalog.pdf' };
+      },
+      printAsync: async ({ html }: { html: string }) => {
+        mockPrintCalls.push({ kind: 'print', html });
+      },
+    };
+  }
+
+  if (id === 'expo-speech-recognition') {
+    const listeners = new Map<string, Array<(ev: any) => void>>();
+    const emit = (ev: string, payload: any) => {
+      for (const cb of listeners.get(ev) || []) cb(payload);
+    };
+    return {
+      ExpoSpeechRecognitionModule: {
+        requestPermissionsAsync: async () => {
+          mockSpeechCalls.push({ kind: 'permission' });
+          return { granted: true };
+        },
+        addListener: (event: string, cb: (ev: any) => void) => {
+          const arr = listeners.get(event) || [];
+          arr.push(cb);
+          listeners.set(event, arr);
+          return {
+            remove: () => {
+              const cur = listeners.get(event) || [];
+              listeners.set(
+                event,
+                cur.filter((fn) => fn !== cb)
+              );
+            },
+          };
+        },
+        start: (opts: any) => {
+          mockSpeechCalls.push({ kind: 'start', arg: opts });
+          emit('start', {});
+          emit('result', {
+            isFinal: true,
+            results: [{ transcript: 'Monster Ultra Rosa quatrocentos e setenta e três mililitros' }],
+          });
+          emit('end', {});
+        },
+        stop: () => {
+          mockSpeechCalls.push({ kind: 'stop' });
+          emit('end', {});
+        },
       },
     };
   }

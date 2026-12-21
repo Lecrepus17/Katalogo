@@ -5,6 +5,12 @@ import { useTheme } from '../theme';
 import { CatalogItem, Collection, CollectionTemplate } from '../types/collection';
 import { STATUS_LABELS } from './CatalogItemCard';
 
+import {
+  CardAspectRatio,
+  CardStylePreset,
+  resolveCardPalette,
+} from '../services/cardImage/svgCardRenderer';
+
 const KATALOGO_LOGO = require('../../assets/favicon.png');
 
 interface CollectorShareCardProps {
@@ -13,6 +19,9 @@ interface CollectorShareCardProps {
   template: CollectionTemplate;
   resolvedPhotoUri?: string;
   onPressPhoto?: () => void;
+  aspectRatio?: CardAspectRatio;
+  cardStylePreset?: CardStylePreset;
+  hidePrivateFields?: boolean;
 }
 
 /**
@@ -21,10 +30,33 @@ interface CollectorShareCardProps {
 export const CollectorShareCard = React.forwardRef<
   React.ComponentRef<typeof View>,
   CollectorShareCardProps
->(({ item, collection, template, resolvedPhotoUri, onPressPhoto }, ref) => {
+>(
+  (
+    {
+      item,
+      collection,
+      template,
+      resolvedPhotoUri,
+      onPressPhoto,
+      aspectRatio = '4:5',
+      cardStylePreset = 'current',
+      hidePrivateFields = true,
+    },
+    ref
+  ) => {
     const { colors, tokens } = useTheme();
     const uri = resolvedPhotoUri || item.media[0]?.uri || item.media[0]?.thumbnailUri;
-    const accent = collection.accentColor || template.accentColor || colors.primary;
+    const baseAccent = collection.accentColor || template.accentColor || colors.primary;
+    const palette = resolveCardPalette(cardStylePreset, {
+      background: colors.background,
+      surface: colors.surface,
+      border: colors.border,
+      text: colors.text,
+      muted: colors.textMuted,
+      accent: baseAccent,
+    });
+    const accent = palette.accent;
+    const photoAspect = aspectRatio === '1:1' ? 1 : aspectRatio === '9:16' ? 3 / 4.6 : 3 / 4;
 
     return (
       <View
@@ -33,7 +65,7 @@ export const CollectorShareCard = React.forwardRef<
         style={[
           styles.card,
           {
-            backgroundColor: colors.background,
+            backgroundColor: palette.background,
             borderColor: accent,
             borderRadius: tokens.cardRadius,
             borderWidth: Math.max(2, tokens.borderWidth),
@@ -48,7 +80,7 @@ export const CollectorShareCard = React.forwardRef<
           <Text
             style={[
               styles.statusTag,
-              { color: colors.text, backgroundColor: colors.surfaceElevated },
+              { color: palette.text, backgroundColor: palette.surface },
             ]}
           >
             {STATUS_LABELS[item.status]}
@@ -60,7 +92,10 @@ export const CollectorShareCard = React.forwardRef<
             testID="detail-hero-photo-btn"
             activeOpacity={0.9}
             onPress={onPressPhoto}
-            style={[styles.photoBox, { backgroundColor: colors.surface }]}
+            style={[
+              styles.photoBox,
+              { backgroundColor: palette.surface, aspectRatio: photoAspect },
+            ]}
           >
             <Image source={{ uri }} style={styles.photo} resizeMode="contain" />
             <View style={styles.zoomBadge}>
@@ -68,7 +103,12 @@ export const CollectorShareCard = React.forwardRef<
             </View>
           </TouchableOpacity>
         ) : (
-          <View style={[styles.photoBox, { backgroundColor: colors.surface }]}>
+          <View
+            style={[
+              styles.photoBox,
+              { backgroundColor: palette.surface, aspectRatio: photoAspect },
+            ]}
+          >
             {uri ? (
               <Image source={{ uri }} style={styles.photo} resizeMode="contain" />
             ) : (
@@ -77,7 +117,7 @@ export const CollectorShareCard = React.forwardRef<
           </View>
         )}
 
-        <Text style={[styles.title, { color: colors.text }]}>{item.displayTitle}</Text>
+        <Text style={[styles.title, { color: palette.text }]}>{item.displayTitle}</Text>
 
         <View style={styles.metaGrid}>
           {template.fields.slice(0, 6).map((field) => {
@@ -88,17 +128,30 @@ export const CollectorShareCard = React.forwardRef<
                 key={field.key}
                 style={[
                   styles.metaPill,
-                  { backgroundColor: colors.surface, borderColor: colors.border },
+                  { backgroundColor: palette.surface, borderColor: palette.border },
                 ]}
               >
-                <Text style={[styles.metaLabel, { color: colors.textMuted }]}>{field.label}: </Text>
-                <Text style={[styles.metaValue, { color: colors.text }]}>
+                <Text style={[styles.metaLabel, { color: palette.muted }]}>{field.label}: </Text>
+                <Text style={[styles.metaValue, { color: palette.text }]}>
                   {Array.isArray(val) ? val.join(', ') : String(val)}
                   {field.unit ? ` ${field.unit}` : ''}
                 </Text>
               </View>
             );
           })}
+          {!hidePrivateFields && typeof item.acquisition?.precoPago === 'number' ? (
+            <View
+              style={[
+                styles.metaPill,
+                { backgroundColor: palette.surface, borderColor: palette.border },
+              ]}
+            >
+              <Text style={[styles.metaLabel, { color: palette.muted }]}>Valor pago: </Text>
+              <Text style={[styles.metaValue, { color: palette.text }]}>
+                R$ {item.acquisition.precoPago.toFixed(2).replace('.', ',')}
+              </Text>
+            </View>
+          ) : null}
         </View>
       </View>
     );

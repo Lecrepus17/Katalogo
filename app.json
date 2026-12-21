@@ -28,7 +28,8 @@
       "permissions": [
         "android.permission.INTERNET",
         "android.permission.CAMERA",
-        "android.permission.READ_MEDIA_IMAGES"
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.RECORD_AUDIO"
       ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
@@ -66,6 +67,13 @@
         "expo-image-picker",
         {
           "photosPermission": "Permitir que o Katalogo acesse suas fotos para catalogar itens individualmente ou em lote."
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Permitir que o Katalogo use o microfone para buscar itens por voz no Modo Mercado.",
+          "speechRecognitionPermission": "Permitir que o Katalogo transcreva buscas por voz no Modo Mercado."
         }
       ],
       [

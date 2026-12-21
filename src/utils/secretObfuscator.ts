@@ -91,3 +91,43 @@ export function computeKatalogoProxySignature(
   const part2 = (h2 >>> 0).toString(16).padStart(8, '0');
   return `katalogo_sig_v1_${part1}${part2}`;
 }
+
+/**
+ * Gera assinatura determinística (`X-Katalogo-Signature`) para chamados enviados
+ * pela Central de Suporte ao proxy `support-webhook` no Supabase.
+ */
+export function computeSupportTicketSignature(
+  timestampIso: string,
+  category: string,
+  title: string
+): string {
+  const payload = `${timestampIso}|${category}|${title.slice(0, 64)}|${DEFAULT_OBFUSCATION_KEY}`;
+  let h1 = 0xdeadbeef ^ payload.length;
+  let h2 = 0x41c6ce57 ^ payload.length;
+
+  for (let i = 0; i < payload.length; i++) {
+    const ch = payload.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+
+  const part1 = (h1 >>> 0).toString(16).padStart(8, '0');
+  const part2 = (h2 >>> 0).toString(16).padStart(8, '0');
+  return `katalogo_sup_v1_${part1}${part2}`;
+}
+
+/**
+ * Neutraliza menções em massa (@everyone / @here / <@&...>) antes de enviar texto ao Discord.
+ */
+export function sanitizeDiscordText(input: string, maxLength = 1500): string {
+  const cleaned = String(input || '')
+    .replace(/@everyone/gi, '@\u200beveryone')
+    .replace(/@here/gi, '@\u200bhere')
+    .replace(/<@&\d+>/g, '[cargo]')
+    .replace(/<@!?\d+>/g, '[menção]')
+    .trim();
+  return cleaned.length > maxLength ? `${cleaned.slice(0, maxLength - 3)}...` : cleaned;
+}

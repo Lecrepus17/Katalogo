@@ -23,6 +23,8 @@ export const TOKEN_REFRESH_MARGIN_MS = 3 * 60 * 1000;
 export interface GoogleAuthSession {
   accessToken: string;
   refreshToken?: string;
+  /** Handle opaco cifrado pelo google-oauth-broker (AES-256-GCM) para renovação permanente na Web */
+  brokerSessionHandle?: string;
   /** Timestamp UNIX em milissegundos de expiração do accessToken atual */
   expiresAt?: number;
   userEmail?: string;
@@ -33,11 +35,48 @@ export interface GoogleAuthResult {
   ok: boolean;
   accessToken?: string;
   refreshToken?: string;
+  brokerSessionHandle?: string;
   expiresIn?: number;
   expiresAt?: number;
   userEmail?: string;
   session?: GoogleAuthSession;
   message: string;
+}
+
+/**
+ * Resolve a URL do Supabase Edge Function `google-oauth-broker` a partir de URL explícita ou `supabaseUrl`.
+ */
+export function resolveGoogleOAuthBrokerUrl(
+  explicitUrl?: string,
+  supabaseUrl?: string
+): string {
+  const cleanExplicit = (explicitUrl || '').trim().replace(/\/+$/, '');
+  if (cleanExplicit) return cleanExplicit;
+  const cleanSupa = (supabaseUrl || '').trim().replace(/\/+$/, '');
+  if (!cleanSupa) return '';
+  return `${cleanSupa}/functions/v1/google-oauth-broker`;
+}
+
+export async function revokeGoogleBrokerSession(
+  brokerUrl: string,
+  sessionHandle: string,
+  supabaseAnonKey?: string
+): Promise<void> {
+  const url = brokerUrl.trim();
+  const handle = sessionHandle.trim();
+  if (!url || !handle) return;
+  try {
+    await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(supabaseAnonKey?.trim() ? { apikey: supabaseAnonKey.trim() } : {}),
+      },
+      body: JSON.stringify({ action: 'revoke', session_handle: handle }),
+    });
+  } catch {
+    // Falha silenciosa: sessão local já será removida
+  }
 }
 
 export interface EnsureTokenResult {
@@ -91,10 +130,16 @@ async function fetchGoogleUserEmail(accessToken: string): Promise<string | undef
  */
 export async function authenticateWithGoogleDrive(
   clientId: string,
-  options?: { clientSecret?: string }
+  options?: {
+    clientSecret?: string;
+    brokerUrl?: string;
+    supabaseAnonKey?: string;
+  }
 ): Promise<GoogleAuthResult> {
   const trimmedClientId = clientId.trim();
   const trimmedSecret = options?.clientSecret?.trim() || '';
+  const trimmedBrokerUrl = options?.brokerUrl?.trim() || '';
+  const trimmedAnonKey = options?.supabaseAnonKey?.trim() || '';
 
   if (!trimmedClientId) {
     return {
@@ -106,8 +151,10 @@ export async function authenticateWithGoogleDrive(
 
   try {
     const redirectUri = getGoogleRedirectUri();
-    // Usa fluxo Code + access_type=offline no Mobile (PKCE sem secret) e também na Web se o usuário forneceu Client Secret
-    const useCodeWithOfflineRefresh = Platform.OS !== 'web' || Boolean(trimmedSecret);
+    const useWebBroker = Platform.OS === 'web' && !trimmedSecret && Boolean(trimmedBrokerUrl);
+    // Usa fluxo Code + access_type=offline no Mobile (PKCE sem secret) e na Web com Client Secret ou Broker seguro
+    const useCodeWithOfflineRefresh =
+      Platform.OS !== 'web' || Boolean(trimmedSecret) || useWebBroker;
 
     const request = new AuthSession.AuthRequest({
       clientId: trimmedClientId,
@@ -203,6 +250,61 @@ export async function authenticateWithGoogleDrive(
       return {
         ok: false,
         message: 'Google OAuth não retornou código de autorização nem access_token.',
+      };
+    }
+
+    // Na Web sem Client Secret local, delega troca segura ao Google OAuth Broker (Supabase Edge Function)
+    if (useWebBroker) {
+      const brokerRes = await fetch(trimmedBrokerUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(trimmedAnonKey ? { apikey: trimmedAnonKey } : {}),
+        },
+        body: JSON.stringify({
+          action: 'exchange',
+          code: authCode,
+          redirect_uri: redirectUri,
+          code_verifier: request.codeVerifier || undefined,
+        }),
+      });
+      const brokerJson = (await brokerRes.json().catch(() => ({}))) as {
+        access_token?: string;
+        expires_in?: number;
+        session_handle?: string;
+        error?: string;
+        error_description?: string;
+      };
+      if (!brokerRes.ok || !brokerJson.access_token) {
+        return {
+          ok: false,
+          message:
+            brokerJson.error_description ||
+            brokerJson.error ||
+            `Falha ao concluir login seguro pelo Broker (${brokerRes.status}).`,
+        };
+      }
+      const expiresIn = Number(brokerJson.expires_in) || 3600;
+      const expiresAt = nowMs + expiresIn * 1000;
+      const userEmail = await fetchGoogleUserEmail(brokerJson.access_token);
+      const session: GoogleAuthSession = {
+        accessToken: brokerJson.access_token,
+        brokerSessionHandle: brokerJson.session_handle || undefined,
+        expiresAt,
+        userEmail,
+        connectedAt,
+      };
+      return {
+        ok: true,
+        accessToken: session.accessToken,
+        brokerSessionHandle: session.brokerSessionHandle,
+        expiresIn,
+        expiresAt,
+        userEmail,
+        session,
+        message: session.brokerSessionHandle
+          ? 'Conta Google conectada com sessão persistente segura (handle cifrado no Broker)!'
+          : 'Conta Google conectada!',
       };
     }
 
@@ -381,14 +483,93 @@ async function attemptSilentWebTokenRenewal(
  * 3. Na Web sem `refreshToken`, tenta renovação silenciosa (`prompt=none` + `login_hint`).
  * 4. Nunca apaga o `refreshToken` em falhas de rede/offline.
  */
+export async function refreshViaGoogleBroker(params: {
+  brokerUrl: string;
+  sessionHandle: string;
+  supabaseAnonKey?: string;
+}): Promise<{
+  ok: boolean;
+  accessToken?: string;
+  sessionHandle?: string;
+  expiresAt?: number;
+  requiresReauth?: boolean;
+  message: string;
+}> {
+  const url = params.brokerUrl.trim();
+  const handle = params.sessionHandle.trim();
+  if (!url || !handle) {
+    return {
+      ok: false,
+      message: 'Broker URL ou handle de sessão ausente.',
+    };
+  }
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(params.supabaseAnonKey?.trim()
+          ? { apikey: params.supabaseAnonKey.trim() }
+          : {}),
+      },
+      body: JSON.stringify({
+        action: 'refresh',
+        session_handle: handle,
+      }),
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      access_token?: string;
+      expires_in?: number;
+      session_handle?: string;
+      permanent?: boolean;
+      requires_reauth?: boolean;
+      error?: string;
+    };
+    if (!res.ok || !json.access_token) {
+      const requiresReauth = Boolean(json.requires_reauth || json.permanent || res.status === 401);
+      return {
+        ok: false,
+        requiresReauth,
+        message: requiresReauth
+          ? 'Sua sessão do Google expirou ou foi revogada. Toque em "Reconectar Google" para entrar novamente.'
+          : `Não foi possível renovar a sessão via Broker (${res.status}).`,
+      };
+    }
+    const expiresIn = Number(json.expires_in) || 3600;
+    return {
+      ok: true,
+      accessToken: json.access_token,
+      sessionHandle: json.session_handle || handle,
+      expiresAt: Date.now() + expiresIn * 1000,
+      message: 'Sessão Google renovada com segurança via Broker.',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: `Falha de rede ao renovar sessão via Broker: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    };
+  }
+}
+
 export async function ensureValidGoogleAccessToken(params: {
   session: GoogleAuthSession;
   clientId: string;
   clientSecret?: string;
+  brokerUrl?: string;
+  supabaseAnonKey?: string;
   forceRefresh?: boolean;
   nowMs?: number;
 }): Promise<EnsureTokenResult> {
-  const { session, clientId, clientSecret, forceRefresh = false } = params;
+  const {
+    session,
+    clientId,
+    clientSecret,
+    brokerUrl,
+    supabaseAnonKey,
+    forceRefresh = false,
+  } = params;
   const nowMs = params.nowMs ?? Date.now();
 
   if (!forceRefresh && isGoogleAccessTokenFresh(session, nowMs)) {
@@ -397,6 +578,38 @@ export async function ensureValidGoogleAccessToken(params: {
       accessToken: session.accessToken,
       session,
       refreshed: false,
+    };
+  }
+
+  // Estratégia 0 (Web/PWA): Broker OAuth seguro com handle cifrado AES-256-GCM
+  if (session.brokerSessionHandle && brokerUrl?.trim()) {
+    const brokerRefreshed = await refreshViaGoogleBroker({
+      brokerUrl,
+      sessionHandle: session.brokerSessionHandle,
+      supabaseAnonKey,
+    });
+    if (brokerRefreshed.ok && brokerRefreshed.accessToken) {
+      const nextSession: GoogleAuthSession = {
+        ...session,
+        accessToken: brokerRefreshed.accessToken,
+        brokerSessionHandle:
+          brokerRefreshed.sessionHandle || session.brokerSessionHandle,
+        expiresAt: brokerRefreshed.expiresAt,
+      };
+      return {
+        ok: true,
+        accessToken: nextSession.accessToken,
+        session: nextSession,
+        refreshed: true,
+        message: brokerRefreshed.message,
+      };
+    }
+    return {
+      ok: false,
+      session,
+      refreshed: false,
+      requiresReauth: brokerRefreshed.requiresReauth,
+      message: brokerRefreshed.message,
     };
   }
 

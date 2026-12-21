@@ -16,6 +16,7 @@ import {
   UpdateCheckResult,
 } from '../services/sync/AppUpdateService';
 import { ThemeColors, ThemeVisualTokens, useTheme } from '../theme';
+import { useWebEscapeClose } from '../utils/webKeyboardShortcuts';
 
 export interface UpdateNotificationModalProps {
   visible: boolean;
@@ -33,6 +34,10 @@ export const UpdateNotificationModal: React.FC<UpdateNotificationModalProps> = (
   const { colors, tokens } = useTheme();
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => createStyles(colors, tokens), [colors, tokens]);
+
+  useWebEscapeClose(visible && !updateInfo?.isMandatory, () => {
+    void onDismiss();
+  });
 
   // Intercepta botão físico de retorno no Android
   useEffect(() => {

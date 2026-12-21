@@ -14,6 +14,8 @@
         "EXPO_PUBLIC_SUPABASE_URL": "https://mgtgvrttvdprbudowhef.supabase.co",
         "EXPO_PUBLIC_SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1ndGd2cnR0dmRwcmJ1ZG93aGVmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc2MTE4MjMsImV4cCI6MjExMzE4NzgyM30.qB23wJYeD5uhqoxCdAN_mxZP4m1ymvlczdVzdV26MZw",
         "EXPO_PUBLIC_VISION_PROXY_URL": "https://mgtgvrttvdprbudowhef.supabase.co/functions/v1/vision-catalog-proxy",
+        "EXPO_PUBLIC_GOOGLE_OAUTH_BROKER_URL": "https://mgtgvrttvdprbudowhef.supabase.co/functions/v1/google-oauth-broker",
+        "EXPO_PUBLIC_SUPPORT_PROXY_URL": "https://mgtgvrttvdprbudowhef.supabase.co/functions/v1/support-webhook",
         "EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID": "587057956489-9eim31bksusglr87vmq1iak2h6apbbs3.apps.googleusercontent.com",
         "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "587057956489-nrlgbnv7f4trjfj443efqq2o6htds295.apps.googleusercontent.com"
       }
@@ -27,6 +29,8 @@
         "EXPO_PUBLIC_SUPABASE_URL": "https://mgtgvrttvdprbudowhef.supabase.co",
         "EXPO_PUBLIC_SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1ndGd2cnR0dmRwcmJ1ZG93aGVmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc2MTE4MjMsImV4cCI6MjExMzE4NzgyM30.qB23wJYeD5uhqoxCdAN_mxZP4m1ymvlczdVzdV26MZw",
         "EXPO_PUBLIC_VISION_PROXY_URL": "https://mgtgvrttvdprbudowhef.supabase.co/functions/v1/vision-catalog-proxy",
+        "EXPO_PUBLIC_GOOGLE_OAUTH_BROKER_URL": "https://mgtgvrttvdprbudowhef.supabase.co/functions/v1/google-oauth-broker",
+        "EXPO_PUBLIC_SUPPORT_PROXY_URL": "https://mgtgvrttvdprbudowhef.supabase.co/functions/v1/support-webhook",
         "EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID": "587057956489-9eim31bksusglr87vmq1iak2h6apbbs3.apps.googleusercontent.com",
         "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "587057956489-nrlgbnv7f4trjfj443efqq2o6htds295.apps.googleusercontent.com"
       }
@@ -39,6 +43,8 @@
         "EXPO_PUBLIC_SUPABASE_URL": "https://mgtgvrttvdprbudowhef.supabase.co",
         "EXPO_PUBLIC_SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1ndGd2cnR0dmRwcmJ1ZG93aGVmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc2MTE4MjMsImV4cCI6MjExMzE4NzgyM30.qB23wJYeD5uhqoxCdAN_mxZP4m1ymvlczdVzdV26MZw",
         "EXPO_PUBLIC_VISION_PROXY_URL": "https://mgtgvrttvdprbudowhef.supabase.co/functions/v1/vision-catalog-proxy",
+        "EXPO_PUBLIC_GOOGLE_OAUTH_BROKER_URL": "https://mgtgvrttvdprbudowhef.supabase.co/functions/v1/google-oauth-broker",
+        "EXPO_PUBLIC_SUPPORT_PROXY_URL": "https://mgtgvrttvdprbudowhef.supabase.co/functions/v1/support-webhook",
         "EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID": "587057956489-9eim31bksusglr87vmq1iak2h6apbbs3.apps.googleusercontent.com",
         "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "587057956489-nrlgbnv7f4trjfj443efqq2o6htds295.apps.googleusercontent.com"
       }

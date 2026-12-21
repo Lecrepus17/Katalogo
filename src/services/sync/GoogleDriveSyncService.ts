@@ -373,4 +373,62 @@ export class GoogleDriveSyncService {
       downloadedPhotosCount,
     };
   }
+
+  /**
+   * Exclui permanentemente a pasta `Katalogo_Backup` (incluindo metadados e subpasta `photos`)
+   * do Google Drive do usuário. Seguro quando a pasta não existe.
+   */
+  public static async deleteCloudBackup(
+    accessToken: string
+  ): Promise<{ ok: boolean; deletedCount: number; message: string }> {
+    const cleanToken = accessToken.trim();
+    if (!cleanToken) {
+      return {
+        ok: false,
+        deletedCount: 0,
+        message: 'Conecte sua conta Google antes de excluir o backup remoto.',
+      };
+    }
+
+    const query = encodeURIComponent(
+      `name='${DRIVE_FOLDER_NAME}' and mimeType='application/vnd.google-apps.folder' and trashed=false`
+    );
+    const listRes = await fetch(
+      `${DRIVE_API_FILES}?q=${query}&fields=files(id,name)&spaces=drive`,
+      {
+        headers: { Authorization: `Bearer ${cleanToken}` },
+      }
+    );
+    if (!listRes.ok) {
+      throw new Error(`Falha ao localizar pasta Katalogo_Backup (${listRes.status}).`);
+    }
+    const listJson = (await listRes.json()) as { files?: Array<{ id: string }> };
+    const folders = listJson.files || [];
+    if (folders.length === 0) {
+      return {
+        ok: true,
+        deletedCount: 0,
+        message: 'Nenhum backup encontrado no seu Google Drive.',
+      };
+    }
+
+    let deletedCount = 0;
+    for (const folder of folders) {
+      const delRes = await fetch(`${DRIVE_API_FILES}/${folder.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${cleanToken}` },
+      });
+      if (delRes.ok || delRes.status === 404) {
+        deletedCount++;
+      } else {
+        throw new Error(`Falha ao remover pasta de backup (${delRes.status}).`);
+      }
+    }
+
+    return {
+      ok: true,
+      deletedCount,
+      message: `Backup remoto excluído do Google Drive (${deletedCount} pasta(s) removida(s)).`,
+    };
+  }
 }

@@ -8,7 +8,6 @@ import React, {
   useState,
 } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import {
   NATIVE_COLLECTION_PRESETS,
@@ -34,10 +33,16 @@ import {
   importFullZipBackup,
 } from '../services/sync/BackupArchiveService';
 import {
+  CloudSyncManager,
+  CloudSyncStatus,
+} from '../services/sync/CloudSyncManager';
+import {
   authenticateWithGoogleDrive,
   ensureValidGoogleAccessToken,
   GoogleAuthSession,
   isGoogleAccessTokenFresh,
+  resolveGoogleOAuthBrokerUrl,
+  revokeGoogleBrokerSession,
 } from '../services/sync/GoogleAuthService';
 import { GoogleDriveSyncService } from '../services/sync/GoogleDriveSyncService';
 import { SmartMergeEngine } from '../services/sync/SmartMergeEngine';
@@ -57,6 +62,12 @@ import {
   ItemStatus,
 } from '../types/collection';
 import { buildItemDisplayTitle, buildItemSearchTokens } from '../utils/normalization';
+import {
+  getSecureItem,
+  SECURE_STORAGE_KEYS,
+  setSecureItem,
+  WebSecureStorageMode,
+} from '../utils/secureStorage';
 
 const AI_CONFIG_KEY = '@katalogo:ai_config_v1';
 const GOOGLE_CLIENT_ID_KEY = '@katalogo:google_client_id_v1';
@@ -87,11 +98,12 @@ const DEFAULT_BACKUP_HEALTH_STATE = {
   lastBackupItemCount: 0,
   itemsChangedSinceBackup: 0,
 };
-const SECURE_API_KEY = 'katalogo_ai_api_key_v1';
-const SECURE_DRIVE_TOKEN = 'katalogo_drive_token_v1';
-const SECURE_DRIVE_REFRESH_TOKEN = 'katalogo_drive_refresh_token_v1';
-const SECURE_GOOGLE_CLIENT_SECRET = 'katalogo_google_client_secret_v1';
-const SECURE_SUPABASE_ANON_KEY = 'katalogo_supabase_anon_key_v1';
+const SECURE_API_KEY = SECURE_STORAGE_KEYS.AI_API_KEY;
+const SECURE_DRIVE_TOKEN = SECURE_STORAGE_KEYS.DRIVE_ACCESS_TOKEN;
+const SECURE_DRIVE_REFRESH_TOKEN = SECURE_STORAGE_KEYS.DRIVE_REFRESH_TOKEN;
+const SECURE_DRIVE_BROKER_HANDLE = SECURE_STORAGE_KEYS.DRIVE_BROKER_HANDLE;
+const SECURE_GOOGLE_CLIENT_SECRET = SECURE_STORAGE_KEYS.GOOGLE_CLIENT_SECRET;
+const SECURE_SUPABASE_ANON_KEY = SECURE_STORAGE_KEYS.SUPABASE_ANON_KEY;
 
 const ENV_GOOGLE_CLIENT_ID =
   Platform.OS === 'web'
@@ -101,6 +113,8 @@ const ENV_GOOGLE_CLIENT_ID =
     : process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID ||
       process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID ||
       '';
+
+const ENV_GOOGLE_OAUTH_BROKER_URL = process.env.EXPO_PUBLIC_GOOGLE_OAUTH_BROKER_URL || '';
 
 const DEFAULT_AI_CONFIG: AiProviderConfig = {
   provider: 'gemini',
@@ -119,34 +133,34 @@ const DEFAULT_AI_CONFIG: AiProviderConfig = {
   batchMaxRetries: 3,
 };
 
-async function readSecret(key: string): Promise<string> {
-  if (Platform.OS === 'web') {
-    try {
-      return (await AsyncStorage.getItem(`@katalogo:sec:${key}`)) || '';
-    } catch {
-      return '';
-    }
-  }
+async function readSecret(
+  key: string,
+  webMode: WebSecureStorageMode = 'session'
+): Promise<string> {
+  const secureVal = await getSecureItem(key, webMode);
+  if (secureVal) return secureVal;
+
+  // Migração silenciosa de segredos legados salvos em AsyncStorage plaintext
+  const legacyKey = `@katalogo:sec:${key}`;
   try {
-    return (await SecureStore.getItemAsync(key)) || '';
-  } catch {
-    return '';
-  }
+    const legacy = await AsyncStorage.getItem(legacyKey);
+    if (legacy) {
+      await setSecureItem(key, legacy, webMode);
+      await AsyncStorage.removeItem(legacyKey);
+      return legacy;
+    }
+  } catch {}
+  return '';
 }
 
-async function writeSecret(key: string, value: string): Promise<void> {
-  if (Platform.OS === 'web') {
-    try {
-      await AsyncStorage.setItem(`@katalogo:sec:${key}`, value);
-    } catch {}
-    return;
-  }
+async function writeSecret(
+  key: string,
+  value: string,
+  webMode: WebSecureStorageMode = 'session'
+): Promise<void> {
+  await setSecureItem(key, value, webMode);
   try {
-    if (value) {
-      await SecureStore.setItemAsync(key, value);
-    } else {
-      await SecureStore.deleteItemAsync(key);
-    }
+    await AsyncStorage.removeItem(`@katalogo:sec:${key}`);
   } catch {}
 }
 
@@ -218,6 +232,10 @@ export interface AppContextValue {
     photosRestored: number;
   }>;
   syncWithDrive: () => Promise<{ ok: boolean; message: string }>;
+  deleteCloudDriveBackup: () => Promise<{ ok: boolean; deletedCount: number; message: string }>;
+  syncStatus: CloudSyncStatus;
+  lastSyncAt: string | null;
+  lastSyncMessage: string | null;
   syncWithSupabase: () => Promise<{ ok: boolean; message: string }>;
   getStorageStats: () => Promise<LocalMediaStorageStats>;
   cleanupUnusedMedia: () => Promise<CleanupOrphanedMediaResult>;
@@ -227,6 +245,12 @@ export interface AppContextValue {
   setUpdateModalVisible: (visible: boolean) => void;
   checkForUpdates: (forceCheck?: boolean) => Promise<UpdateCheckResult | null>;
   dismissUpdate: () => Promise<void>;
+  quickSearchVisible: boolean;
+  openQuickSearch: () => void;
+  closeQuickSearch: () => void;
+  onboardingVisible: boolean;
+  openOnboarding: () => void;
+  closeOnboarding: () => void;
 }
 
 const AppContext = createContext<AppContextValue | undefined>(undefined);
@@ -254,7 +278,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [pendingShelfFilter, setPendingShelfFilter] = useState<PendingShelfFilter | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [updateModalVisible, setUpdateModalVisible] = useState(false);
+  const [quickSearchVisible, setQuickSearchVisible] = useState(false);
+  const [onboardingVisible, setOnboardingVisible] = useState(false);
+  const openQuickSearch = useCallback(() => setQuickSearchVisible(true), []);
+  const closeQuickSearch = useCallback(() => setQuickSearchVisible(false), []);
+  const openOnboarding = useCallback(() => setOnboardingVisible(true), []);
+  const closeOnboarding = useCallback(() => setOnboardingVisible(false), []);
   const autoSyncedOnOpenRef = useRef(false);
+  const cloudSyncManagerRef = useRef<CloudSyncManager>(new CloudSyncManager());
+  const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>('idle');
+  const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
+  const [lastSyncMessage, setLastSyncMessage] = useState<string | null>(null);
+  const syncWithDriveRef = useRef<() => Promise<{ ok: boolean; message: string }>>(async () => ({
+    ok: false,
+    message: '',
+  }));
+
+  useEffect(() => {
+    return cloudSyncManagerRef.current.subscribe((snap) => {
+      setSyncStatus(snap.status);
+      setLastSyncAt(snap.lastSyncAt);
+      setLastSyncMessage(snap.lastSyncMessage);
+    });
+  }, []);
 
   const checkForUpdates = useCallback(async (forceCheck = false) => {
     if (!forceCheck && !appUpdateService.shouldAutoPromptForUpdates()) {
@@ -351,8 +397,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       connectedAt: next.connectedAt,
     };
     await Promise.all([
-      writeSecret(SECURE_DRIVE_TOKEN, next.accessToken || ''),
-      writeSecret(SECURE_DRIVE_REFRESH_TOKEN, next.refreshToken || ''),
+      writeSecret(SECURE_DRIVE_TOKEN, next.accessToken || '', 'session'),
+      writeSecret(SECURE_DRIVE_REFRESH_TOKEN, next.refreshToken || '', 'memory'),
+      writeSecret(SECURE_DRIVE_BROKER_HANDLE, next.brokerSessionHandle || '', 'session'),
       AsyncStorage.setItem(GOOGLE_AUTH_META_KEY, JSON.stringify(meta)).catch(() => {}),
     ]);
   }, []);
@@ -400,6 +447,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           storedApiKey,
           storedDriveToken,
           storedDriveRefreshToken,
+          storedDriveBrokerHandle,
           rawGoogleMeta,
           storedGoogleClientId,
           storedGoogleClientSecret,
@@ -410,14 +458,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           rawAutoSyncDrive,
         ] = await Promise.all([
           AsyncStorage.getItem(AI_CONFIG_KEY),
-          readSecret(SECURE_API_KEY),
-          readSecret(SECURE_DRIVE_TOKEN),
-          readSecret(SECURE_DRIVE_REFRESH_TOKEN),
+          readSecret(SECURE_API_KEY, 'session'),
+          readSecret(SECURE_DRIVE_TOKEN, 'session'),
+          readSecret(SECURE_DRIVE_REFRESH_TOKEN, 'memory'),
+          readSecret(SECURE_DRIVE_BROKER_HANDLE, 'session'),
           AsyncStorage.getItem(GOOGLE_AUTH_META_KEY),
           AsyncStorage.getItem(GOOGLE_CLIENT_ID_KEY),
-          readSecret(SECURE_GOOGLE_CLIENT_SECRET),
+          readSecret(SECURE_GOOGLE_CLIENT_SECRET, 'memory'),
           AsyncStorage.getItem(SUPABASE_CONFIG_KEY),
-          readSecret(SECURE_SUPABASE_ANON_KEY),
+          readSecret(SECURE_SUPABASE_ANON_KEY, 'session'),
           AsyncStorage.getItem(BATCH_QUEUE_KEY),
           AsyncStorage.getItem(BACKUP_HEALTH_KEY),
           AsyncStorage.getItem(AUTO_SYNC_DRIVE_KEY),
@@ -454,23 +503,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const hydratedSession: GoogleAuthSession = {
             accessToken: storedDriveToken || '',
             refreshToken: storedDriveRefreshToken || undefined,
+            brokerSessionHandle: storedDriveBrokerHandle || undefined,
             expiresAt: parsedMeta.expiresAt,
             userEmail: parsedMeta.userEmail,
             connectedAt: parsedMeta.connectedAt,
           };
 
-          if (hydratedSession.accessToken || hydratedSession.refreshToken) {
+          const resolvedBrokerUrl = resolveGoogleOAuthBrokerUrl(
+            ENV_GOOGLE_OAUTH_BROKER_URL,
+            supabaseConfig.url
+          );
+
+          if (
+            hydratedSession.accessToken ||
+            hydratedSession.refreshToken ||
+            hydratedSession.brokerSessionHandle
+          ) {
             setGoogleAuthSessionState(hydratedSession);
-            // Renovação proativa silenciosa em background se houver refresh_token e o access_token estiver expirando
+            // Renovação proativa silenciosa em background se houver refresh_token ou broker handle
             if (
-              hydratedSession.refreshToken &&
-              resolvedClientId &&
+              (hydratedSession.refreshToken || hydratedSession.brokerSessionHandle) &&
+              (resolvedClientId || resolvedBrokerUrl) &&
               !isGoogleAccessTokenFresh(hydratedSession)
             ) {
               ensureValidGoogleAccessToken({
                 session: hydratedSession,
                 clientId: resolvedClientId,
                 clientSecret: resolvedClientSecret,
+                brokerUrl: resolvedBrokerUrl,
+                supabaseAnonKey: storedSupaKey || supabaseConfig.anonKey,
               })
                 .then((res) => {
                   if (mounted && res.ok && res.refreshed) {
@@ -705,23 +766,42 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       .catch(() => {});
   }, [collectReferencedHashes]);
 
+  const scheduleAutoSyncIfEnabled = useCallback(() => {
+    if (!autoSyncDriveOnOpen) return;
+    if (
+      !googleAuthSession.accessToken &&
+      !googleAuthSession.refreshToken &&
+      !googleAuthSession.brokerSessionHandle
+    ) {
+      return;
+    }
+    cloudSyncManagerRef.current.scheduleDebouncedSync(() => syncWithDriveRef.current());
+  }, [
+    autoSyncDriveOnOpen,
+    googleAuthSession.accessToken,
+    googleAuthSession.refreshToken,
+    googleAuthSession.brokerSessionHandle,
+  ]);
+
   const deleteCollection = useCallback(
     async (collectionId: string) => {
       await offlineRepository.deleteCollection(collectionId);
       await refreshState();
       bumpBackupDirtyCount(1);
       scheduleOrphanCleanup();
+      scheduleAutoSyncIfEnabled();
     },
-    [refreshState, bumpBackupDirtyCount, scheduleOrphanCleanup]
+    [refreshState, bumpBackupDirtyCount, scheduleOrphanCleanup, scheduleAutoSyncIfEnabled]
   );
 
   const updateCustomTemplate = useCallback(
     async (template: CollectionTemplate) => {
       const saved = await offlineRepository.saveCustomTemplate(template);
       await refreshState();
+      scheduleAutoSyncIfEnabled();
       return saved;
     },
-    [refreshState]
+    [refreshState, scheduleAutoSyncIfEnabled]
   );
 
   const upsertItem = useCallback(
@@ -730,9 +810,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       await refreshState();
       bumpBackupDirtyCount(1);
       scheduleOrphanCleanup();
+      scheduleAutoSyncIfEnabled();
       return saved;
     },
-    [refreshState, bumpBackupDirtyCount, scheduleOrphanCleanup]
+    [refreshState, bumpBackupDirtyCount, scheduleOrphanCleanup, scheduleAutoSyncIfEnabled]
   );
 
   const bulkSaveItems = useCallback(
@@ -740,9 +821,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const saved = await offlineRepository.bulkUpsertItems(items);
       await refreshState();
       bumpBackupDirtyCount(saved.length);
+      scheduleAutoSyncIfEnabled();
       return saved;
     },
-    [refreshState, bumpBackupDirtyCount]
+    [refreshState, bumpBackupDirtyCount, scheduleAutoSyncIfEnabled]
   );
 
   const bulkUpdateItemsStatus = useCallback(
@@ -756,9 +838,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       await offlineRepository.bulkUpsertItems(targets);
       await refreshState();
       bumpBackupDirtyCount(targets.length);
+      scheduleAutoSyncIfEnabled();
       return targets.length;
     },
-    [allItems, refreshState, bumpBackupDirtyCount]
+    [allItems, refreshState, bumpBackupDirtyCount, scheduleAutoSyncIfEnabled]
   );
 
   const bulkMoveItemsToCollection = useCallback(
@@ -778,9 +861,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       await offlineRepository.bulkUpsertItems(targets);
       await refreshState();
       bumpBackupDirtyCount(targets.length);
+      scheduleAutoSyncIfEnabled();
       return targets.length;
     },
-    [allItems, collections, refreshState, bumpBackupDirtyCount]
+    [allItems, collections, refreshState, bumpBackupDirtyCount, scheduleAutoSyncIfEnabled]
   );
 
   const bulkDeleteItems = useCallback(
@@ -792,9 +876,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       await refreshState();
       bumpBackupDirtyCount(itemIds.length);
       scheduleOrphanCleanup();
+      scheduleAutoSyncIfEnabled();
       return itemIds.length;
     },
-    [refreshState, bumpBackupDirtyCount, scheduleOrphanCleanup]
+    [refreshState, bumpBackupDirtyCount, scheduleOrphanCleanup, scheduleAutoSyncIfEnabled]
   );
 
   const deleteItem = useCallback(
@@ -803,8 +888,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       await refreshState();
       bumpBackupDirtyCount(1);
       scheduleOrphanCleanup();
+      scheduleAutoSyncIfEnabled();
     },
-    [refreshState, bumpBackupDirtyCount, scheduleOrphanCleanup]
+    [refreshState, bumpBackupDirtyCount, scheduleOrphanCleanup, scheduleAutoSyncIfEnabled]
   );
 
   const updateAiConfig = useCallback(async (patch: Partial<AiProviderConfig>) => {
@@ -843,15 +929,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [googleAuthSession, persistGoogleSession]
   );
 
+  const resolvedGoogleBrokerUrl = useMemo(
+    () => resolveGoogleOAuthBrokerUrl(ENV_GOOGLE_OAUTH_BROKER_URL, supabaseConfig.url),
+    [supabaseConfig.url]
+  );
+
   const connectGoogleDriveOAuth = useCallback(async () => {
     const authRes = await authenticateWithGoogleDrive(googleClientId, {
       clientSecret: googleClientSecret,
+      brokerUrl: resolvedGoogleBrokerUrl,
+      supabaseAnonKey: supabaseConfig.anonKey,
     });
     if (authRes.ok && authRes.session) {
-      // Preserva um refreshToken anterior se o Google não devolveu um novo neste login
+      // Preserva refreshToken / brokerSessionHandle anterior se o Google não devolveu um novo neste login
       const nextSession: GoogleAuthSession = {
         ...authRes.session,
         refreshToken: authRes.session.refreshToken || googleAuthSession.refreshToken,
+        brokerSessionHandle:
+          authRes.session.brokerSessionHandle || googleAuthSession.brokerSessionHandle,
       };
       await persistGoogleSession(nextSession);
     } else if (authRes.ok && authRes.accessToken) {
@@ -862,13 +957,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       });
     }
     return { ok: authRes.ok, message: authRes.message };
-  }, [googleClientId, googleClientSecret, googleAuthSession, persistGoogleSession]);
+  }, [
+    googleClientId,
+    googleClientSecret,
+    resolvedGoogleBrokerUrl,
+    supabaseConfig.anonKey,
+    googleAuthSession,
+    persistGoogleSession,
+  ]);
 
   const refreshGoogleDriveSession = useCallback(async () => {
     const res = await ensureValidGoogleAccessToken({
       session: googleAuthSession,
       clientId: googleClientId,
       clientSecret: googleClientSecret,
+      brokerUrl: resolvedGoogleBrokerUrl,
+      supabaseAnonKey: supabaseConfig.anonKey,
       forceRefresh: true,
     });
     if (res.ok && res.accessToken) {
@@ -882,11 +986,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ok: false,
       message: res.message || 'Não foi possível renovar a sessão Google.',
     };
-  }, [googleAuthSession, googleClientId, googleClientSecret, persistGoogleSession]);
+  }, [
+    googleAuthSession,
+    googleClientId,
+    googleClientSecret,
+    resolvedGoogleBrokerUrl,
+    supabaseConfig.anonKey,
+    persistGoogleSession,
+  ]);
 
   const disconnectGoogleDrive = useCallback(async () => {
+    cloudSyncManagerRef.current.cancelPendingSync();
+    if (googleAuthSession.brokerSessionHandle && resolvedGoogleBrokerUrl) {
+      await revokeGoogleBrokerSession(
+        resolvedGoogleBrokerUrl,
+        googleAuthSession.brokerSessionHandle,
+        supabaseConfig.anonKey
+      );
+    }
     await persistGoogleSession({ accessToken: '' });
-  }, [persistGoogleSession]);
+    cloudSyncManagerRef.current.markIdle(null);
+  }, [
+    googleAuthSession.brokerSessionHandle,
+    resolvedGoogleBrokerUrl,
+    supabaseConfig.anonKey,
+    persistGoogleSession,
+  ]);
 
   const updateSupabaseConfig = useCallback(async (patch: Partial<SupabaseSyncConfig>) => {
     setSupabaseConfig((prev) => {
@@ -986,127 +1111,133 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const syncWithDrive = useCallback(async () => {
-    try {
-      const executeSyncWithToken = async (tokenToUse: string) => {
-        const tombstones = await offlineRepository.getTombstones();
-        const localPayload = GoogleDriveSyncService.buildBackupPayload({
-          collections,
-          customTemplates,
-          items: allItems,
-          tombstones,
-          deviceLabel: Platform.OS,
-        });
+    return cloudSyncManagerRef.current.runExclusive(async () => {
+      try {
+        const executeSyncWithToken = async (tokenToUse: string) => {
+          const tombstones = await offlineRepository.getTombstones();
+          const localPayload = GoogleDriveSyncService.buildBackupPayload({
+            collections,
+            customTemplates,
+            items: allItems,
+            tombstones,
+            deviceLabel: Platform.OS,
+          });
 
-        const localAssetsByHash = new Map<string, ItemMediaAsset>();
-        for (const item of allItems) {
-          for (const asset of item.media || []) {
-            if (asset.sha256 && !localAssetsByHash.has(asset.sha256)) {
-              localAssetsByHash.set(asset.sha256, asset);
+          const localAssetsByHash = new Map<string, ItemMediaAsset>();
+          for (const item of allItems) {
+            for (const asset of item.media || []) {
+              if (asset.sha256 && !localAssetsByHash.has(asset.sha256)) {
+                localAssetsByHash.set(asset.sha256, asset);
+              }
             }
           }
+
+          return GoogleDriveSyncService.syncWithGoogleDrive(tokenToUse, localPayload, {
+            uploadPhotoFn: async (sha256, photosFolderId) => {
+              const localAsset = localAssetsByHash.get(sha256);
+              if (!localAsset) return null;
+              const b64 = await readStoredMediaBase64(localAsset);
+              if (!b64) return null;
+              return GoogleDriveSyncService.uploadPhotoBase64(
+                tokenToUse,
+                photosFolderId,
+                sha256,
+                b64,
+                localAsset.mimeType || 'image/jpeg'
+              );
+            },
+            downloadPhotoFn: async (entry) => {
+              if (!entry.driveFileId) return null;
+              const b64 = await GoogleDriveSyncService.downloadPhotoBase64(
+                tokenToUse,
+                entry.driveFileId
+              );
+              return storeRestoredMediaBase64(entry.sha256, b64, {
+                mimeType: entry.mimeType || 'image/jpeg',
+                driveFileId: entry.driveFileId,
+              });
+            },
+          });
+        };
+
+        // 1. Garante token válido (Broker handle na Web ou refresh_token PKCE no Android)
+        const ensured = await ensureValidGoogleAccessToken({
+          session: googleAuthSession,
+          clientId: googleClientId,
+          clientSecret: googleClientSecret,
+          brokerUrl: resolvedGoogleBrokerUrl,
+          supabaseAnonKey: supabaseConfig.anonKey,
+        });
+
+        if (!ensured.ok || !ensured.accessToken) {
+          return {
+            ok: false,
+            message:
+              ensured.message ||
+              'Conecte sua conta Google ou informe um token OAuth válido antes de sincronizar.',
+          };
         }
 
-        return GoogleDriveSyncService.syncWithGoogleDrive(tokenToUse, localPayload, {
-          uploadPhotoFn: async (sha256, photosFolderId) => {
-            const localAsset = localAssetsByHash.get(sha256);
-            if (!localAsset) return null;
-            const b64 = await readStoredMediaBase64(localAsset);
-            if (!b64) return null;
-            return GoogleDriveSyncService.uploadPhotoBase64(
-              tokenToUse,
-              photosFolderId,
-              sha256,
-              b64,
-              localAsset.mimeType || 'image/jpeg'
-            );
-          },
-          downloadPhotoFn: async (entry) => {
-            if (!entry.driveFileId) return null;
-            const b64 = await GoogleDriveSyncService.downloadPhotoBase64(
-              tokenToUse,
-              entry.driveFileId
-            );
-            return storeRestoredMediaBase64(entry.sha256, b64, {
-              mimeType: entry.mimeType || 'image/jpeg',
-              driveFileId: entry.driveFileId,
+        let activeSession = ensured.session;
+        if (ensured.refreshed) {
+          await persistGoogleSession(activeSession);
+        }
+
+        let res;
+        try {
+          res = await executeSyncWithToken(ensured.accessToken);
+        } catch (firstErr) {
+          const msg = firstErr instanceof Error ? firstErr.message : String(firstErr);
+          // 2. Se o Drive responder 401 (token expirado/revogado no servidor), tenta 1 renovação forçada automática
+          if (msg.includes('(401)')) {
+            const retriedAuth = await ensureValidGoogleAccessToken({
+              session: activeSession,
+              clientId: googleClientId,
+              clientSecret: googleClientSecret,
+              brokerUrl: resolvedGoogleBrokerUrl,
+              supabaseAnonKey: supabaseConfig.anonKey,
+              forceRefresh: true,
             });
-          },
-        });
-      };
+            if (retriedAuth.ok && retriedAuth.accessToken) {
+              activeSession = retriedAuth.session;
+              await persistGoogleSession(activeSession);
+              res = await executeSyncWithToken(retriedAuth.accessToken);
+            } else {
+              return {
+                ok: false,
+                message:
+                  retriedAuth.message ||
+                  'Sessão Google expirada (401). Toque em "Reconectar Google".',
+              };
+            }
+          } else {
+            throw firstErr;
+          }
+        }
 
-      // 1. Garante token válido (renova silenciosamente via refresh_token antes de expirar)
-      const ensured = await ensureValidGoogleAccessToken({
-        session: googleAuthSession,
-        clientId: googleClientId,
-        clientSecret: googleClientSecret,
-      });
-
-      if (!ensured.ok || !ensured.accessToken) {
+        if (res.ok && res.mergeResult?.hasLocalChangesToApply) {
+          await offlineRepository.applyMergedSnapshot({
+            collections: res.mergeResult.merged.collections,
+            customTemplates: res.mergeResult.merged.customTemplates,
+            items: res.mergeResult.merged.items,
+            tombstones: res.mergeResult.merged.tombstones,
+          });
+          await refreshState();
+        }
+        if (res.ok) {
+          await recordBackupSuccess(
+            'drive',
+            res.mergeResult?.merged.items.length ?? allItems.length
+          );
+        }
+        return { ok: res.ok, message: res.message };
+      } catch (err) {
         return {
           ok: false,
-          message:
-            ensured.message ||
-            'Conecte sua conta Google ou informe um token OAuth válido antes de sincronizar.',
+          message: err instanceof Error ? err.message : 'Erro ao sincronizar com Google Drive.',
         };
       }
-
-      let activeSession = ensured.session;
-      if (ensured.refreshed) {
-        await persistGoogleSession(activeSession);
-      }
-
-      let res;
-      try {
-        res = await executeSyncWithToken(ensured.accessToken);
-      } catch (firstErr) {
-        const msg = firstErr instanceof Error ? firstErr.message : String(firstErr);
-        // 2. Se o Drive responder 401 (token expirado/revogado no servidor), tenta 1 renovação forçada automática
-        if (msg.includes('(401)')) {
-          const retriedAuth = await ensureValidGoogleAccessToken({
-            session: activeSession,
-            clientId: googleClientId,
-            clientSecret: googleClientSecret,
-            forceRefresh: true,
-          });
-          if (retriedAuth.ok && retriedAuth.accessToken) {
-            activeSession = retriedAuth.session;
-            await persistGoogleSession(activeSession);
-            res = await executeSyncWithToken(retriedAuth.accessToken);
-          } else {
-            return {
-              ok: false,
-              message:
-                retriedAuth.message ||
-                'Sessão Google expirada (401). Toque em "Reconectar Google (OAuth)".',
-            };
-          }
-        } else {
-          throw firstErr;
-        }
-      }
-
-      if (res.ok && res.mergeResult?.hasLocalChangesToApply) {
-        await offlineRepository.applyMergedSnapshot({
-          collections: res.mergeResult.merged.collections,
-          customTemplates: res.mergeResult.merged.customTemplates,
-          items: res.mergeResult.merged.items,
-          tombstones: res.mergeResult.merged.tombstones,
-        });
-        await refreshState();
-      }
-      if (res.ok) {
-        await recordBackupSuccess(
-          'drive',
-          res.mergeResult?.merged.items.length ?? allItems.length
-        );
-      }
-      return { ok: res.ok, message: res.message };
-    } catch (err) {
-      return {
-        ok: false,
-        message: err instanceof Error ? err.message : 'Erro ao sincronizar com Google Drive.',
-      };
-    }
+    });
   }, [
     collections,
     customTemplates,
@@ -1114,22 +1245,82 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     googleAuthSession,
     googleClientId,
     googleClientSecret,
+    resolvedGoogleBrokerUrl,
+    supabaseConfig.anonKey,
     persistGoogleSession,
     refreshState,
     recordBackupSuccess,
   ]);
 
   useEffect(() => {
-    if (!ready || !autoSyncDriveOnOpen || autoSyncedOnOpenRef.current) return;
-    if (!googleAuthSession.accessToken && !googleAuthSession.refreshToken) return;
-    autoSyncedOnOpenRef.current = true;
-    syncWithDrive().catch(() => {});
+    syncWithDriveRef.current = syncWithDrive;
+  }, [syncWithDrive]);
+
+  const deleteCloudDriveBackup = useCallback(async () => {
+    cloudSyncManagerRef.current.cancelPendingSync();
+    try {
+      const ensured = await ensureValidGoogleAccessToken({
+        session: googleAuthSession,
+        clientId: googleClientId,
+        clientSecret: googleClientSecret,
+        brokerUrl: resolvedGoogleBrokerUrl,
+        supabaseAnonKey: supabaseConfig.anonKey,
+      });
+      if (!ensured.ok || !ensured.accessToken) {
+        return {
+          ok: false,
+          deletedCount: 0,
+          message:
+            ensured.message || 'Conecte sua conta Google antes de excluir o backup remoto.',
+        };
+      }
+      if (ensured.refreshed) {
+        await persistGoogleSession(ensured.session);
+      }
+      const res = await GoogleDriveSyncService.deleteCloudBackup(ensured.accessToken);
+      if (res.ok) {
+        cloudSyncManagerRef.current.markIdle('Backup remoto removido do Google Drive.');
+      }
+      return res;
+    } catch (err) {
+      return {
+        ok: false,
+        deletedCount: 0,
+        message:
+          err instanceof Error ? err.message : 'Falha ao excluir backup remoto no Google Drive.',
+      };
+    }
+  }, [
+    googleAuthSession,
+    googleClientId,
+    googleClientSecret,
+    resolvedGoogleBrokerUrl,
+    supabaseConfig.anonKey,
+    persistGoogleSession,
+  ]);
+
+  useEffect(() => {
+    if (!ready || !autoSyncDriveOnOpen) return;
+    if (
+      !googleAuthSession.accessToken &&
+      !googleAuthSession.refreshToken &&
+      !googleAuthSession.brokerSessionHandle
+    ) {
+      return;
+    }
+    if (!autoSyncedOnOpenRef.current) {
+      autoSyncedOnOpenRef.current = true;
+      syncWithDriveRef.current().catch(() => {});
+    }
+    return cloudSyncManagerRef.current.attachLifecycleListeners(() => {
+      syncWithDriveRef.current().catch(() => {});
+    });
   }, [
     ready,
     autoSyncDriveOnOpen,
     googleAuthSession.accessToken,
     googleAuthSession.refreshToken,
-    syncWithDrive,
+    googleAuthSession.brokerSessionHandle,
   ]);
 
   const syncWithSupabase = useCallback(async () => {
@@ -1326,6 +1517,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       exportBackupZip,
       importBackupZip,
       syncWithDrive,
+      deleteCloudDriveBackup,
+      syncStatus,
+      lastSyncAt,
+      lastSyncMessage,
       syncWithSupabase,
       getStorageStats,
       cleanupUnusedMedia,
@@ -1335,6 +1530,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setUpdateModalVisible,
       checkForUpdates,
       dismissUpdate,
+      quickSearchVisible,
+      openQuickSearch,
+      closeQuickSearch,
+      onboardingVisible,
+      openOnboarding,
+      closeOnboarding,
     }),
     [
       ready,
@@ -1385,6 +1586,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       exportBackupZip,
       importBackupZip,
       syncWithDrive,
+      deleteCloudDriveBackup,
+      syncStatus,
+      lastSyncAt,
+      lastSyncMessage,
       syncWithSupabase,
       getStorageStats,
       cleanupUnusedMedia,
@@ -1394,6 +1599,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setUpdateModalVisible,
       checkForUpdates,
       dismissUpdate,
+      quickSearchVisible,
+      openQuickSearch,
+      closeQuickSearch,
+      onboardingVisible,
+      openOnboarding,
+      closeOnboarding,
     ]
   );
 

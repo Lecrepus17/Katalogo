@@ -12,6 +12,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { CatalogPdfExportModal } from '../../components/CatalogPdfExportModal';
 import { useApp } from '../../context/AppContext';
 import {
   createCustomTemplateFromFields,
@@ -26,6 +27,11 @@ import {
   TemplateFieldDefinition,
 } from '../../types/collection';
 import { showAppAlert } from '../../utils/alert';
+import { copyToClipboard } from '../../utils/clipboard';
+import {
+  decodeTemplateShareCode,
+  encodeTemplateShareCode,
+} from '../../utils/compactSharing';
 import {
   buildShareableItemListText,
   shareFormattedTextList,
@@ -102,6 +108,41 @@ export default function CollectionsAndStatsScreen() {
   const [editColName, setEditColName] = useState('');
   const [editColDesc, setEditColDesc] = useState('');
   const [newCustomFieldInput, setNewCustomFieldInput] = useState('');
+  const [pdfModalVisible, setPdfModalVisible] = useState(false);
+  const [importTplCode, setImportTplCode] = useState('');
+
+  const handleShareTemplateCode = async () => {
+    const code = encodeTemplateShareCode(activeTemplate);
+    const ok = await copyToClipboard(code, `Template ${activeTemplate.name}`);
+    showAppAlert(
+      ok ? 'Código do Template copiado!' : 'Atenção',
+      ok
+        ? 'Compartilhe o código KATALOGO-TPL-v1: para que outra pessoa importe este template.'
+        : 'Não foi possível copiar o código.'
+    );
+  };
+
+  const handleImportTemplateCode = async () => {
+    try {
+      const tpl = decodeTemplateShareCode(importTplCode);
+      await createCollection({
+        name: tpl.name,
+        description: tpl.description,
+        templateId: tpl.id,
+        customTemplate: tpl,
+      });
+      setImportTplCode('');
+      showAppAlert(
+        'Template importado!',
+        `Nova coleção "${tpl.name}" criada com ${tpl.fields.length} campo(s).`
+      );
+    } catch (err) {
+      showAppAlert(
+        'Código inválido',
+        err instanceof Error ? err.message : 'Verifique o código KATALOGO-TPL-v1: colado.'
+      );
+    }
+  };
 
   const handleCreateCollection = async () => {
     const trimmed = newName.trim();
@@ -319,6 +360,30 @@ export default function CollectionsAndStatsScreen() {
               >
                 <Text style={[styles.smallBtnText, { color: colors.info }]}>
                   Compartilhar Repetidas ({activeStats.duplicateTradeCount})
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                testID="collections-export-pdf-btn"
+                onPress={() => setPdfModalVisible(true)}
+                style={[
+                  styles.smallBtn,
+                  { backgroundColor: colors.primarySoft, borderColor: colors.primary },
+                ]}
+              >
+                <Text style={[styles.smallBtnText, { color: colors.primary }]}>
+                  Catálogo PDF
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                testID="collections-share-template-code-btn"
+                onPress={handleShareTemplateCode}
+                style={[
+                  styles.smallBtn,
+                  { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+                ]}
+              >
+                <Text style={[styles.smallBtnText, { color: colors.text }]}>
+                  Copiar Template
                 </Text>
               </TouchableOpacity>
             </View>
@@ -703,10 +768,56 @@ export default function CollectionsAndStatsScreen() {
                 Criar e Ativar Coleção
               </Text>
             </TouchableOpacity>
+
+            <View style={{ borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 10, gap: 6 }}>
+              <Text style={[styles.rankTitle, { color: colors.textSecondary }]}>
+                Importar Template por Código (KATALOGO-TPL-v1:)
+              </Text>
+              <View style={styles.addFieldRow}>
+                <TextInput
+                  testID="import-template-code-input"
+                  value={importTplCode}
+                  onChangeText={setImportTplCode}
+                  placeholder="Cole aqui o código KATALOGO-TPL-v1:..."
+                  placeholderTextColor={colors.textMuted}
+                  style={[
+                    styles.input,
+                    styles.flex1,
+                    {
+                      backgroundColor: colors.surfaceElevated,
+                      borderColor: colors.border,
+                      color: colors.text,
+                    },
+                  ]}
+                />
+                <TouchableOpacity
+                  testID="import-template-code-btn"
+                  onPress={handleImportTemplateCode}
+                  style={[
+                    styles.smallBtn,
+                    {
+                      backgroundColor: colors.primarySoft,
+                      borderColor: colors.primary,
+                      paddingVertical: 11,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.smallBtnText, { color: colors.primary }]}>Importar</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
           </View>
         </View>
       </ScrollView>
       </KeyboardAvoidingView>
+
+      <CatalogPdfExportModal
+        visible={pdfModalVisible}
+        onClose={() => setPdfModalVisible(false)}
+        collection={activeCollection}
+        template={activeTemplate}
+        items={activeItems}
+      />
     </SafeAreaView>
   );
 }

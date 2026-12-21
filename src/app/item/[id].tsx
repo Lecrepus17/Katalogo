@@ -16,6 +16,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BarcodeScannerModal } from '../../components/BarcodeScannerModal';
+import { CardShareStudioModal } from '../../components/CardShareStudioModal';
 import { CollectorShareCard } from '../../components/CollectorShareCard';
 import { DynamicItemForm } from '../../components/DynamicItemForm';
 import { ImageViewerModal } from '../../components/ImageViewerModal';
@@ -34,6 +35,8 @@ import {
 } from '../../types/collection';
 import { showAppAlert } from '../../utils/alert';
 import { captureAndShareCollectorCard } from '../../utils/cardExport';
+import { copyToClipboard } from '../../utils/clipboard';
+import { encodeItemShareCode } from '../../utils/compactSharing';
 import { alertPermissionDenied } from '../../utils/permissions';
 import {
   buildItemDisplayTitle,
@@ -78,6 +81,7 @@ export default function ItemDetailScreen() {
   const [addingPhoto, setAddingPhoto] = useState(false);
   const [scannerVisible, setScannerVisible] = useState(false);
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
+  const [cardStudioVisible, setCardStudioVisible] = useState(false);
   const shareCardRef = useRef<React.ComponentRef<typeof View>>(null);
   const bypassUnsavedGuardRef = useRef(false);
 
@@ -354,10 +358,25 @@ export default function ItemDetailScreen() {
   };
 
   const handleShareCard = async () => {
-    const res = await captureAndShareCollectorCard(shareCardRef, item.displayTitle);
-    if (!res.ok) {
-      showAppAlert('Exportação', res.message);
-    }
+    setCardStudioVisible(true);
+  };
+
+  const handleCopyItemCode = async () => {
+    const code = encodeItemShareCode({
+      ...item,
+      status,
+      customFields,
+      codigoBarras,
+      acquisition,
+      media,
+    });
+    const ok = await copyToClipboard(code, item.displayTitle);
+    showAppAlert(
+      ok ? 'Código copiado!' : 'Atenção',
+      ok
+        ? 'Código KATALOGO-ITEM-v1: pronto para colar no WhatsApp ou compartilhar.'
+        : 'Não foi possível copiar o código do item.'
+    );
   };
 
   const handleDelete = () => {
@@ -412,6 +431,18 @@ export default function ItemDetailScreen() {
               <Text style={[styles.primaryBtnText, { color: colors.primaryText }]}>
                 Exportar / Compartilhar Card
               </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              testID="detail-copy-code-btn"
+              onPress={handleCopyItemCode}
+              style={[
+                styles.secondaryBtn,
+                { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+              ]}
+            >
+              <Ionicons name="qr-code-outline" size={16} color={colors.text} />
+              <Text style={[styles.secondaryBtnText, { color: colors.text }]}>Código</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -650,6 +681,15 @@ export default function ItemDetailScreen() {
         initialIndex={viewerIndex ?? 0}
         title={item.displayTitle}
         onClose={() => setViewerIndex(null)}
+      />
+
+      <CardShareStudioModal
+        visible={cardStudioVisible}
+        onClose={() => setCardStudioVisible(false)}
+        item={{ ...item, status, customFields, codigoBarras, acquisition, media }}
+        collection={collection}
+        template={template}
+        resolvedPhotoUri={resolvedPrimaryUri}
       />
     </SafeAreaView>
   );
