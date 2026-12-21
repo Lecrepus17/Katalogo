@@ -1,32 +1,28 @@
 {
-  "version": "0.4.0",
-  "versionCode": 4,
-  "releasedAt": "2026-12-20T20:11:29.244Z",
+  "version": "0.5.0",
+  "versionCode": 5,
+  "releasedAt": "2026-12-21T04:27:55.476Z",
   "highlights": [
-    "Fotos maiores e sem corte + zoom: imagens salvas em alta resolução (até `2048px`) com moldura vertical `3:4` (`contain`), visualizador em tela cheia com zoom (`1×/2×/3×` e duplo toque) e thumbnails reais geradas ao restaurar backups.",
-    "Performance e armazenamento para 170+ fotos: Prateleira virtualizada (`FlatList` + `React.memo`), ordenação offline (Mais recentes, A–Z, Marca, Volume, Melhor Nota), codificação Base64 em chunks Hermes-safe, limpeza de temporários e fotos órfãs e persistência da fila em lote sem reter `visionBase64` na RAM.",
-    "Acabamento nativo Android APK: Tab Bar Edge-to-Edge (`useSafeAreaInsets`) para Android 15+, remoção da permissão `RECORD_AUDIO`, ProGuard/Shrink Resources via `expo-build-properties`, ícone leve (`assets/favicon.png`) em runtime, contraste dinâmico da barra de navegação (`expo-navigation-bar`), atalho Abrir Configurações para permissões bloqueadas e `KeyboardAvoidingView` + `keyboardShouldPersistTaps=\"handled\"`.",
-    "Scanner, detalhes e atualizações: lanterna (`enableTorch`) + mira visual + feedback tátil (`expo-haptics`) no leitor de código de barras, alerta de alterações não salvas, duplicação de item e troca de coleção na tela do item, botão Limpar fotos não utilizadas, seção Sobre o Aplicativo com Verificar Atualizações e Abrir Última Release em Ajustes, pop-up modal global automático de atualização (padrão OrdoCompanion com comparativo de versões, changelog, modo obrigatório, dispensa por 24h e fallback resiliente para `releases/latest`) e nota de segurança em `docs/SUPABASE_SETUP.sql`.",
-    "\"Já Tenho?\" por Foto IA + Prateleira avançada: consulta relâmpago por foto (reaproveitando foto/campos ao cadastrar), alternador Grade ↔ Lista compacta, filtros Sem foto / Sem código, Seleção Múltipla com ações em lote (status, mover coleção, excluir), compartilhamento de listas (Wishlist / Repetidas / Acervo) e barras visuais clicáveis em Coleções.",
-    "Resiliência, Backup & Produtividade: `AppErrorBoundary` global com exportação JSON de emergência, rotas `oauthredirect.tsx` e `+not-found.tsx`, `useKeepScreenAwake` no Lote e Backup/Sync, indicador de Saúde do Backup, exportação de planilha `.csv` (UTF-8 com BOM para Excel/Sheets) e opção de Sync automático Google Drive ao abrir o app.",
-    "IA Vision mais confiável e clara: correção dos modelos multimodais do Groq na Edge Function (`vision-catalog-proxy`), eliminação de nomes genéricos de câmera virando sabor falso no fallback offline e mensagens claras de conclusão (\"✓ Análise concluída\" com precisão real) e falha (\"⚠️ IA indisponível\" com botão \"Tentar IA novamente\").",
-    "Usabilidade e Importação em Lote: aba renomeada para Catalogar, fluxo guiado em 3 passos (1. Selecionar fotos → 2. Analisar com IA → 3. Salvar na coleção), barra de progresso real da fila, status em português, botão Remover em cada card e Reanalisar individual.",
-    "Ajustes limpos no APK + Guia de Configuração: configurações técnicas (chaves de IA, Ollama, Supabase e credenciais manuais Google) recolhidas em Opções Avançadas; guia passo a passo completo criado em `docs/ROTEIRO_CONFIGURACAO_CONTA.md`."
+    "Segurança & Google Drive Permanente no PC: cofre seguro multiplataforma (`SecureStore` / `sessionStorage` / RAM, sem `localStorage`), Google OAuth Broker (`AES-256-GCM`) para sessões duradouras na Web/PWA sem expor `client_secret`, Sync Reativo (auto-sync pós-edição, retorno ao app e volta da internet) e botão Excluir Backup Nuvem.",
+    "Páginas Legais & Central de Suporte: rotas e HTML estáticos `/privacy` e `/terms`, modal legal no app, Central de Suporte integrada com diagnóstico opcional, histórico local e encaminhamento seguro via proxy Discord (`support-webhook`) + CLI de triagem (`scripts/discord_requests.js`).",
+    "UX Desktop/Mobile & Onboarding: Tour de Boas-Vindas (4 passos), Manual Interativo pesquisável, Busca Global (`Ctrl+K` / `Cmd+K`), fechamento de modais com `Esc` em pilha LIFO, guarda de histórico Web e `HorizontalScrollView` com setas/indicador para mouse no PC.",
+    "Exportações & Compartilhamento: Catálogo Visual / Checklist em PDF (`expo-print`), Estúdio de Cards (`1:1`, `4:5`, `9:16`, temas, opção de privacidade, PNG + SVG) e códigos compartilháveis `KATALOGO-TPL-v1:` / `KATALOGO-ITEM-v1:` com clipboard unificado.",
+    "Busca por Voz no Modo Mercado (STT): botão de microfone ao lado da busca offline para falar marca, sabor e volume com normalização em português (`expo-speech-recognition` / Web Speech API).",
+    "Correção no PWA Web/PC: o build estático agora injeta corretamente o manifesto (`/manifest.json`), ícones, captura de instalação (`beforeinstallprompt`) e registro do Service Worker (`/sw.js`) no `index.html` mesmo no modo SPA (`output: \"single\"`).",
+    "Qualidade, Emulador & Documentação: scripts `android:emu` / `android:emu:ps`, novos guias em `docs/` e suíte ampliada com Hardening de Segurança e E2E (`68/68` testes verdes)."
   ],
-  "releaseName": "Katalogo v0.4.0",
-  "releaseDate": "2026-12-20",
-  "downloadUrl": "https://github.com/Lecrepus17/Katalogo/releases/tag/v0.4.0",
-  "apkUrl": "https://github.com/Lecrepus17/Katalogo/releases/download/v0.4.0/Katalogo.apk",
+  "releaseName": "Katalogo v0.5.0",
+  "releaseDate": "2026-12-21",
+  "downloadUrl": "https://github.com/Lecrepus17/Katalogo/releases/tag/v0.5.0",
+  "apkUrl": "https://github.com/Lecrepus17/Katalogo/releases/download/v0.5.0/Katalogo.apk",
   "changelog": [
-    "Fotos maiores e sem corte + zoom: imagens salvas em alta resolução (até `2048px`) com moldura vertical `3:4` (`contain`), visualizador em tela cheia com zoom (`1×/2×/3×` e duplo toque) e thumbnails reais geradas ao restaurar backups.",
-    "Performance e armazenamento para 170+ fotos: Prateleira virtualizada (`FlatList` + `React.memo`), ordenação offline (Mais recentes, A–Z, Marca, Volume, Melhor Nota), codificação Base64 em chunks Hermes-safe, limpeza de temporários e fotos órfãs e persistência da fila em lote sem reter `visionBase64` na RAM.",
-    "Acabamento nativo Android APK: Tab Bar Edge-to-Edge (`useSafeAreaInsets`) para Android 15+, remoção da permissão `RECORD_AUDIO`, ProGuard/Shrink Resources via `expo-build-properties`, ícone leve (`assets/favicon.png`) em runtime, contraste dinâmico da barra de navegação (`expo-navigation-bar`), atalho Abrir Configurações para permissões bloqueadas e `KeyboardAvoidingView` + `keyboardShouldPersistTaps=\"handled\"`.",
-    "Scanner, detalhes e atualizações: lanterna (`enableTorch`) + mira visual + feedback tátil (`expo-haptics`) no leitor de código de barras, alerta de alterações não salvas, duplicação de item e troca de coleção na tela do item, botão Limpar fotos não utilizadas, seção Sobre o Aplicativo com Verificar Atualizações e Abrir Última Release em Ajustes, pop-up modal global automático de atualização (padrão OrdoCompanion com comparativo de versões, changelog, modo obrigatório, dispensa por 24h e fallback resiliente para `releases/latest`) e nota de segurança em `docs/SUPABASE_SETUP.sql`.",
-    "\"Já Tenho?\" por Foto IA + Prateleira avançada: consulta relâmpago por foto (reaproveitando foto/campos ao cadastrar), alternador Grade ↔ Lista compacta, filtros Sem foto / Sem código, Seleção Múltipla com ações em lote (status, mover coleção, excluir), compartilhamento de listas (Wishlist / Repetidas / Acervo) e barras visuais clicáveis em Coleções.",
-    "Resiliência, Backup & Produtividade: `AppErrorBoundary` global com exportação JSON de emergência, rotas `oauthredirect.tsx` e `+not-found.tsx`, `useKeepScreenAwake` no Lote e Backup/Sync, indicador de Saúde do Backup, exportação de planilha `.csv` (UTF-8 com BOM para Excel/Sheets) e opção de Sync automático Google Drive ao abrir o app.",
-    "IA Vision mais confiável e clara: correção dos modelos multimodais do Groq na Edge Function (`vision-catalog-proxy`), eliminação de nomes genéricos de câmera virando sabor falso no fallback offline e mensagens claras de conclusão (\"✓ Análise concluída\" com precisão real) e falha (\"⚠️ IA indisponível\" com botão \"Tentar IA novamente\").",
-    "Usabilidade e Importação em Lote: aba renomeada para Catalogar, fluxo guiado em 3 passos (1. Selecionar fotos → 2. Analisar com IA → 3. Salvar na coleção), barra de progresso real da fila, status em português, botão Remover em cada card e Reanalisar individual.",
-    "Ajustes limpos no APK + Guia de Configuração: configurações técnicas (chaves de IA, Ollama, Supabase e credenciais manuais Google) recolhidas em Opções Avançadas; guia passo a passo completo criado em `docs/ROTEIRO_CONFIGURACAO_CONTA.md`."
+    "Segurança & Google Drive Permanente no PC: cofre seguro multiplataforma (`SecureStore` / `sessionStorage` / RAM, sem `localStorage`), Google OAuth Broker (`AES-256-GCM`) para sessões duradouras na Web/PWA sem expor `client_secret`, Sync Reativo (auto-sync pós-edição, retorno ao app e volta da internet) e botão Excluir Backup Nuvem.",
+    "Páginas Legais & Central de Suporte: rotas e HTML estáticos `/privacy` e `/terms`, modal legal no app, Central de Suporte integrada com diagnóstico opcional, histórico local e encaminhamento seguro via proxy Discord (`support-webhook`) + CLI de triagem (`scripts/discord_requests.js`).",
+    "UX Desktop/Mobile & Onboarding: Tour de Boas-Vindas (4 passos), Manual Interativo pesquisável, Busca Global (`Ctrl+K` / `Cmd+K`), fechamento de modais com `Esc` em pilha LIFO, guarda de histórico Web e `HorizontalScrollView` com setas/indicador para mouse no PC.",
+    "Exportações & Compartilhamento: Catálogo Visual / Checklist em PDF (`expo-print`), Estúdio de Cards (`1:1`, `4:5`, `9:16`, temas, opção de privacidade, PNG + SVG) e códigos compartilháveis `KATALOGO-TPL-v1:` / `KATALOGO-ITEM-v1:` com clipboard unificado.",
+    "Busca por Voz no Modo Mercado (STT): botão de microfone ao lado da busca offline para falar marca, sabor e volume com normalização em português (`expo-speech-recognition` / Web Speech API).",
+    "Correção no PWA Web/PC: o build estático agora injeta corretamente o manifesto (`/manifest.json`), ícones, captura de instalação (`beforeinstallprompt`) e registro do Service Worker (`/sw.js`) no `index.html` mesmo no modo SPA (`output: \"single\"`).",
+    "Qualidade, Emulador & Documentação: scripts `android:emu` / `android:emu:ps`, novos guias em `docs/` e suíte ampliada com Hardening de Segurança e E2E (`68/68` testes verdes)."
   ],
   "forceUpdate": false
 }

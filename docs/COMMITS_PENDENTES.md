@@ -12,6 +12,12 @@ Registro das alterações prontas para commit no padrão **Conventional Commits*
 
 ## 📜 Histórico de Commits Recentes
 
+### ✅ Preparação da Release v0.5.0 (versionCode 5):
+```bash
+git add package.json app.json version.json docs/RELEASE_NOTES.md docs/HISTORICO_RELEASES.md docs/ATUALIZACOES_PENDENTES.md docs/COMMITS_PENDENTES.md
+git commit -m "chore(release): prepara versao v0.5.0 (versionCode 5)"
+git tag v0.5.0
+```
 ### ✅ 10. Paridade completa de funcionalidades com o OrdoCompanion (Segurança, Sync, Suporte, UX Desktop, PDF, Estúdio de Cards, Voz e Testes):
 - **Título**: `feat(sync,security,support,ux,export,voice,tests,docs): adiciona OAuth broker, sync reativo, suporte, onboarding, busca Ctrl+K, PDF, cards e voz`
 - **Descrição**:

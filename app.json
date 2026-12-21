@@ -2,7 +2,7 @@
   "expo": {
     "name": "Katalogo",
     "slug": "katalogo",
-    "version": "0.4.0",
+    "version": "0.5.0",
     "orientation": "default",
     "scheme": "com.katalogo.app",
     "userInterfaceStyle": "automatic",
@@ -20,7 +20,7 @@
     },
     "android": {
       "package": "com.katalogo.app",
-      "versionCode": 4,
+      "versionCode": 5,
       "largeHeap": true,
       "softwareKeyboardLayoutMode": "pan",
       "usesCleartextTraffic": false,
