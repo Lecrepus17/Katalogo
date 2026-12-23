@@ -18,6 +18,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppManualModal } from '../../components/AppManualModal';
+import { AtmosphericBackground } from '../../components/AtmosphericBackground';
 import { CatalogPdfExportModal } from '../../components/CatalogPdfExportModal';
 import { LegalDocumentModal } from '../../components/LegalDocumentModal';
 import { SupportCenterModal } from '../../components/SupportCenterModal';
@@ -30,7 +31,7 @@ import {
   getInstalledAppInfo,
 } from '../../services/sync/AppUpdateService';
 import { getGoogleRedirectUri } from '../../services/sync/GoogleAuthService';
-import { useTheme } from '../../theme';
+import { getVisualSurfaceStyle, useTheme } from '../../theme';
 import { AiProviderId, DEFAULT_AI_PROVIDER_MODELS } from '../../types/ai';
 import { showAppAlert } from '../../utils/alert';
 import { base64ToUint8Array, uint8ArrayToBase64 } from '../../utils/binary';
@@ -51,7 +52,8 @@ const PROVIDERS: Array<{ id: AiProviderId; label: string }> = [
 ];
 
 export default function SettingsScreen() {
-  const { colors, tokens } = useTheme();
+  const { colors, isDark, visualStyle } = useTheme();
+  const surfaceBoxStyle = getVisualSurfaceStyle(visualStyle, colors, isDark, 'box');
   const {
     activeCollection,
     activeTemplate,
@@ -424,22 +426,29 @@ export default function SettingsScreen() {
   };
 
   return (
-    <SafeAreaView
-      edges={['top', 'left', 'right']}
-      style={[styles.safe, { backgroundColor: colors.background }]}
-    >
-      <KeyboardAvoidingView
-        style={styles.safe}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    <View style={[styles.safe, { backgroundColor: colors.background }]}>
+      <AtmosphericBackground />
+      <SafeAreaView
+        edges={['top', 'left', 'right']}
+        style={styles.safeTransparent}
       >
-        <ScrollView
-          contentContainerStyle={styles.scrollContent}
-          keyboardShouldPersistTaps="handled"
+        <KeyboardAvoidingView
+          style={styles.safe}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
-        <View style={styles.innerContainer}>
-          <Text style={[styles.pageTitle, { color: colors.text }]}>
-            Ajustes & Backup
-          </Text>
+          <ScrollView
+            contentContainerStyle={styles.scrollContent}
+            keyboardShouldPersistTaps="handled"
+          >
+          <View style={styles.innerContainer}>
+            <Text
+              style={[
+                styles.pageTitle,
+                { color: colors.text, fontFamily: visualStyle.fonts.display },
+              ]}
+            >
+              Ajustes & Backup
+            </Text>
 
           {/* 1. Aparência */}
           <ThemeAppearanceSelector />
@@ -448,12 +457,7 @@ export default function SettingsScreen() {
           <View
             style={[
               styles.box,
-              {
-                backgroundColor: colors.surface,
-                borderColor: colors.border,
-                borderRadius: tokens.boxRadius,
-                borderWidth: tokens.borderWidth,
-              },
+              surfaceBoxStyle,
             ]}
           >
             <Text style={[styles.boxTitle, { color: colors.text }]}>
@@ -603,12 +607,7 @@ export default function SettingsScreen() {
           <View
             style={[
               styles.box,
-              {
-                backgroundColor: colors.surface,
-                borderColor: colors.border,
-                borderRadius: tokens.boxRadius,
-                borderWidth: tokens.borderWidth,
-              },
+              surfaceBoxStyle,
             ]}
           >
             <Text style={[styles.boxTitle, { color: colors.text }]}>
@@ -753,12 +752,7 @@ export default function SettingsScreen() {
             <View
               style={[
                 styles.box,
-                {
-                  backgroundColor: colors.surface,
-                  borderColor: colors.border,
-                  borderRadius: tokens.boxRadius,
-                  borderWidth: tokens.borderWidth,
-                },
+                surfaceBoxStyle,
               ]}
             >
               <Text style={[styles.boxTitle, { color: colors.text }]}>
@@ -783,12 +777,7 @@ export default function SettingsScreen() {
           <View
             style={[
               styles.box,
-              {
-                backgroundColor: colors.surface,
-                borderColor: colors.border,
-                borderRadius: tokens.boxRadius,
-                borderWidth: tokens.borderWidth,
-              },
+              surfaceBoxStyle,
             ]}
           >
             <TouchableOpacity
@@ -1188,12 +1177,7 @@ export default function SettingsScreen() {
           <View
             style={[
               styles.box,
-              {
-                backgroundColor: colors.surface,
-                borderColor: colors.border,
-                borderRadius: tokens.boxRadius,
-                borderWidth: tokens.borderWidth,
-              },
+              surfaceBoxStyle,
             ]}
           >
             <Text style={[styles.boxTitle, { color: colors.text }]}>
@@ -1435,11 +1419,13 @@ export default function SettingsScreen() {
         onChangeDocType={setLegalDocOpen}
       />
     </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
+  safeTransparent: { flex: 1, backgroundColor: 'transparent' },
   scrollContent: { padding: 16, paddingBottom: 32 },
   innerContainer: { width: '100%', maxWidth: 860, alignSelf: 'center', gap: 14 },
   pageTitle: { fontSize: 22, fontWeight: '800' },

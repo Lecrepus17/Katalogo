@@ -14,10 +14,12 @@ import {
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { AtmosphericBackground } from '../../components/AtmosphericBackground';
 import { CatalogItemCard, STATUS_LABELS } from '../../components/CatalogItemCard';
 import { HorizontalScrollView } from '../../components/HorizontalScrollView';
+import { ThemeAppearanceModal } from '../../components/ThemeAppearanceModal';
 import { useApp } from '../../context/AppContext';
-import { useTheme } from '../../theme';
+import { getVisualSurfaceStyle, useTheme } from '../../theme';
 import { CatalogItem, FacetOptionCount, ItemStatus } from '../../types/collection';
 import { showAppAlert } from '../../utils/alert';
 import {
@@ -41,7 +43,14 @@ const SORT_OPTIONS: Array<{ id: ShelfSortOrder; label: string }> = [
 export default function ShelfScreen() {
   const router = useRouter();
   const { width } = useWindowDimensions();
-  const { colors, tokens, isDark, toggleThemeMode } = useTheme();
+  const isCompactHeader = width < 480;
+  const { colors, tokens, isDark, visualStyle, toggleThemeMode } = useTheme();
+  const surfaceBoxStyle = getVisualSurfaceStyle(visualStyle, colors, isDark, 'box');
+  const chipShapeStyle = {
+    borderRadius: visualStyle.radii.chip,
+    borderStyle: visualStyle.surfaces.borderStyle,
+  };
+  const [appearanceModalVisible, setAppearanceModalVisible] = useState(false);
   const {
     collections,
     activeCollection,
@@ -248,57 +257,110 @@ export default function ShelfScreen() {
   const headerElement = (
     <View style={styles.innerHeader}>
       {/* Header com troca rápida de coleção e tema Mercado/Vitrine */}
-      <View style={styles.headerRow}>
-        <View style={styles.brandHeaderLeft}>
+      <View style={[styles.headerRow, isCompactHeader && styles.headerRowCompact]}>
+        <View style={[styles.brandHeaderLeft, isCompactHeader && styles.brandHeaderLeftCompact]}>
           <Image
             testID="katalogo-brand-logo"
             source={KATALOGO_LOGO}
-            style={[styles.brandLogo, { borderColor: colors.border }]}
+            style={[
+              styles.brandLogo,
+              {
+                borderColor: colors.border,
+                borderRadius: Math.max(2, Math.min(visualStyle.radii.button, 12)),
+              },
+            ]}
             resizeMode="cover"
           />
           <View style={styles.titleBlock}>
-            <Text style={[styles.eyebrow, { color: colors.primary }]}>
+            <Text
+              style={[
+                styles.eyebrow,
+                { color: colors.primary, fontFamily: visualStyle.fonts.mono },
+              ]}
+              numberOfLines={1}
+            >
               KATALOGO • {activeTemplate.shortLabel.toUpperCase()}
             </Text>
-            <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
+            <Text
+              style={[
+                styles.title,
+                { color: colors.text, fontFamily: visualStyle.fonts.display },
+              ]}
+              numberOfLines={1}
+            >
               {activeCollection.name}
             </Text>
           </View>
         </View>
 
-        <View style={styles.headerActions}>
+        <View style={[styles.headerActions, isCompactHeader && styles.headerActionsCompact]}>
+          <View style={styles.headerIconGroup}>
           <TouchableOpacity
             testID="global-quick-search-btn"
             onPress={openQuickSearch}
             accessibilityLabel="Busca global (Ctrl+K)"
             style={[
               styles.iconBtn,
-              { backgroundColor: colors.surface, borderColor: colors.border },
+              {
+                backgroundColor: visualStyle.surfaces.cardBg,
+                borderColor: colors.border,
+                borderRadius: visualStyle.radii.button,
+                borderStyle: visualStyle.surfaces.borderStyle,
+              },
             ]}
           >
-            <Ionicons name="search-outline" size={18} color={colors.text} />
+            <Ionicons name="search-outline" size={17} color={colors.text} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            testID="open-appearance-modal-btn"
+            onPress={() => setAppearanceModalVisible(true)}
+            accessibilityLabel="Estilos gráficos e temas"
+            style={[
+              styles.iconBtn,
+              {
+                backgroundColor: visualStyle.surfaces.cardBg,
+                borderColor: colors.border,
+                borderRadius: visualStyle.radii.button,
+                borderStyle: visualStyle.surfaces.borderStyle,
+              },
+            ]}
+          >
+            <Ionicons name="color-palette-outline" size={17} color={colors.primary} />
           </TouchableOpacity>
           <TouchableOpacity
             testID="theme-toggle-btn"
             onPress={toggleThemeMode}
+            accessibilityLabel="Alternar modo claro e escuro"
             style={[
               styles.iconBtn,
-              { backgroundColor: colors.surface, borderColor: colors.border },
+              {
+                backgroundColor: visualStyle.surfaces.cardBg,
+                borderColor: colors.border,
+                borderRadius: visualStyle.radii.button,
+                borderStyle: visualStyle.surfaces.borderStyle,
+              },
             ]}
           >
             <Ionicons
               name={isDark ? 'sunny-outline' : 'moon-outline'}
-              size={18}
+              size={17}
               color={colors.text}
             />
           </TouchableOpacity>
+          </View>
           <TouchableOpacity
             testID="quick-add-btn"
             onPress={() => router.push('/(tabs)/check-add')}
-            style={[styles.primaryPillBtn, { backgroundColor: colors.primary }]}
+            style={[
+              styles.primaryPillBtn,
+              {
+                backgroundColor: colors.primary,
+                borderRadius: visualStyle.radii.button,
+              },
+            ]}
           >
-            <Ionicons name="add" size={18} color={colors.primaryText} />
-            <Text style={[styles.primaryPillText, { color: colors.primaryText }]}>
+            <Ionicons name="add" size={17} color={visualStyle.surfaces.onPrimary} />
+            <Text style={[styles.primaryPillText, { color: visualStyle.surfaces.onPrimary }]}>
               Catalogar
             </Text>
           </TouchableOpacity>
@@ -322,8 +384,9 @@ export default function ShelfScreen() {
                 }}
                 style={[
                   styles.chip,
+                  chipShapeStyle,
                   {
-                    backgroundColor: active ? colors.primarySoft : colors.surface,
+                    backgroundColor: active ? colors.primarySoft : visualStyle.surfaces.cardBg,
                     borderColor: active ? colors.primary : colors.border,
                   },
                 ]}
@@ -347,10 +410,11 @@ export default function ShelfScreen() {
         style={[
           styles.searchBar,
           {
-            backgroundColor: colors.surface,
+            backgroundColor: visualStyle.surfaces.cardBg,
             borderColor: colors.border,
             borderRadius: tokens.inputRadius,
             borderWidth: tokens.borderWidth,
+            borderStyle: visualStyle.surfaces.borderStyle,
           },
         ]}
       >
@@ -379,8 +443,9 @@ export default function ShelfScreen() {
           onPress={() => setStatusFilter('all')}
           style={[
             styles.chip,
+            chipShapeStyle,
             {
-              backgroundColor: statusFilter === 'all' ? colors.primarySoft : colors.surface,
+              backgroundColor: statusFilter === 'all' ? colors.primarySoft : visualStyle.surfaces.cardBg,
               borderColor: statusFilter === 'all' ? colors.primary : colors.border,
             },
           ]}
@@ -403,8 +468,9 @@ export default function ShelfScreen() {
               onPress={() => setStatusFilter(active ? 'all' : st)}
               style={[
                 styles.chip,
+                chipShapeStyle,
                 {
-                  backgroundColor: active ? colors.primarySoft : colors.surface,
+                  backgroundColor: active ? colors.primarySoft : visualStyle.surfaces.cardBg,
                   borderColor: active ? colors.primary : colors.border,
                 },
               ]}
@@ -426,8 +492,9 @@ export default function ShelfScreen() {
           onPress={() => setOnlyMissingPhoto((prev) => !prev)}
           style={[
             styles.chip,
+            chipShapeStyle,
             {
-              backgroundColor: onlyMissingPhoto ? colors.warningSoft : colors.surface,
+              backgroundColor: onlyMissingPhoto ? colors.warningSoft : visualStyle.surfaces.cardBg,
               borderColor: onlyMissingPhoto ? colors.warning : colors.border,
             },
           ]}
@@ -447,8 +514,9 @@ export default function ShelfScreen() {
           onPress={() => setOnlyMissingBarcode((prev) => !prev)}
           style={[
             styles.chip,
+            chipShapeStyle,
             {
-              backgroundColor: onlyMissingBarcode ? colors.warningSoft : colors.surface,
+              backgroundColor: onlyMissingBarcode ? colors.warningSoft : visualStyle.surfaces.cardBg,
               borderColor: onlyMissingBarcode ? colors.warning : colors.border,
             },
           ]}
@@ -481,8 +549,9 @@ export default function ShelfScreen() {
                   onPress={() => setSortOrder(opt.id)}
                   style={[
                     styles.chip,
+                    chipShapeStyle,
                     {
-                      backgroundColor: active ? colors.primarySoft : colors.surface,
+                      backgroundColor: active ? colors.primarySoft : visualStyle.surfaces.cardBg,
                       borderColor: active ? colors.primary : colors.border,
                     },
                   ]}
@@ -524,8 +593,9 @@ export default function ShelfScreen() {
                     onPress={() => toggleFacet(facetKey, opt.value)}
                     style={[
                       styles.chip,
+                      chipShapeStyle,
                       {
-                        backgroundColor: active ? colors.primarySoft : colors.surface,
+                        backgroundColor: active ? colors.primarySoft : visualStyle.surfaces.cardBg,
                         borderColor: active ? colors.primary : colors.border,
                       },
                     ]}
@@ -611,7 +681,7 @@ export default function ShelfScreen() {
                 ]}
               >
                 <Ionicons name="share-social-outline" size={15} color={colors.primary} />
-                <Text style={[styles.miniToolText, { color: colors.primary }]}>Lista</Text>
+                <Text style={[styles.miniToolText, { color: colors.primary }]}>Compartilhar</Text>
               </TouchableOpacity>
             </>
           ) : null}
@@ -623,7 +693,8 @@ export default function ShelfScreen() {
           testID="shelf-bulk-bar"
           style={[
             styles.bulkBar,
-            { backgroundColor: colors.surface, borderColor: colors.primary },
+            surfaceBoxStyle,
+            { borderColor: colors.primary },
           ]}
         >
           <Text style={[styles.bulkTitle, { color: colors.text }]}>
@@ -734,12 +805,7 @@ export default function ShelfScreen() {
       <View
         style={[
           styles.emptyBox,
-          {
-            backgroundColor: colors.surface,
-            borderColor: colors.border,
-            borderRadius: tokens.boxRadius,
-            borderWidth: tokens.borderWidth,
-          },
+          surfaceBoxStyle,
         ]}
       >
         <Ionicons name={activeTemplate.icon as any} size={42} color={colors.primary} />
@@ -786,11 +852,13 @@ export default function ShelfScreen() {
   );
 
   return (
-    <SafeAreaView
-      edges={['top', 'left', 'right']}
-      style={[styles.safe, { backgroundColor: colors.background }]}
-    >
-      <FlatList
+    <View style={[styles.safe, { backgroundColor: colors.background }]}>
+      <AtmosphericBackground />
+      <SafeAreaView
+        edges={['top', 'left', 'right']}
+        style={styles.safeTransparent}
+      >
+        <FlatList
         key={`shelf-${viewMode}-${effectiveColumns}`}
         data={queryResult.items}
         keyExtractor={(item) => item.id}
@@ -839,14 +907,23 @@ export default function ShelfScreen() {
             />
           </View>
         )}
+        />
+      </SafeAreaView>
+      <ThemeAppearanceModal
+        visible={appearanceModalVisible}
+        onClose={() => setAppearanceModalVisible(false)}
       />
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   safe: {
     flex: 1,
+  },
+  safeTransparent: {
+    flex: 1,
+    backgroundColor: 'transparent',
   },
   scrollContent: {
     padding: 16,
@@ -879,11 +956,20 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 10,
   },
+  headerRowCompact: {
+    flexWrap: 'wrap',
+    gap: 8,
+  },
   brandHeaderLeft: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+  },
+  brandHeaderLeftCompact: {
+    flex: 0,
+    width: '100%',
+    minWidth: '100%',
   },
   brandLogo: {
     width: 40,
@@ -908,11 +994,20 @@ const styles = StyleSheet.create({
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
+  },
+  headerActionsCompact: {
+    width: '100%',
+    justifyContent: 'space-between',
+  },
+  headerIconGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   iconBtn: {
-    width: 38,
-    height: 38,
+    width: 36,
+    height: 36,
     borderRadius: 10,
     borderWidth: 1,
     alignItems: 'center',
@@ -921,9 +1016,9 @@ const styles = StyleSheet.create({
   primaryPillBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
     borderRadius: 999,
   },
   primaryPillText: {

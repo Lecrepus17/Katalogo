@@ -12,6 +12,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { AtmosphericBackground } from '../../components/AtmosphericBackground';
 import { CatalogPdfExportModal } from '../../components/CatalogPdfExportModal';
 import { useApp } from '../../context/AppContext';
 import {
@@ -19,7 +20,7 @@ import {
   NATIVE_COLLECTION_PRESETS,
   resolveTemplateById,
 } from '../../data/presets/collectionPresets';
-import { useTheme } from '../../theme';
+import { getVisualSurfaceStyle, useTheme } from '../../theme';
 import {
   Collection,
   CollectionPresetId,
@@ -59,7 +60,8 @@ function parseCustomFieldsInput(rawText: string): TemplateFieldDefinition[] {
 
 export default function CollectionsAndStatsScreen() {
   const router = useRouter();
-  const { colors } = useTheme();
+  const { colors, isDark, visualStyle } = useTheme();
+  const surfaceBoxStyle = getVisualSurfaceStyle(visualStyle, colors, isDark, 'box');
   const {
     collections,
     customTemplates,
@@ -273,28 +275,35 @@ export default function CollectionsAndStatsScreen() {
   };
 
   return (
-    <SafeAreaView
-      edges={['top', 'left', 'right']}
-      style={[styles.safe, { backgroundColor: colors.background }]}
-    >
-      <KeyboardAvoidingView
-        style={styles.safe}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    <View style={[styles.safe, { backgroundColor: colors.background }]}>
+      <AtmosphericBackground />
+      <SafeAreaView
+        edges={['top', 'left', 'right']}
+        style={styles.safeTransparent}
       >
-        <ScrollView
-          contentContainerStyle={styles.scrollContent}
-          keyboardShouldPersistTaps="handled"
+        <KeyboardAvoidingView
+          style={styles.safe}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
-        <View style={styles.innerContainer}>
-          <Text style={[styles.pageTitle, { color: colors.text }]}>
-            Estatísticas & Multi-Coleção
-          </Text>
+          <ScrollView
+            contentContainerStyle={styles.scrollContent}
+            keyboardShouldPersistTaps="handled"
+          >
+          <View style={styles.innerContainer}>
+            <Text
+              style={[
+                styles.pageTitle,
+                { color: colors.text, fontFamily: visualStyle.fonts.display },
+              ]}
+            >
+              Estatísticas & Multi-Coleção
+            </Text>
 
           {/* Dashboard da Prateleira Ativa */}
           <View
             style={[
               styles.box,
-              { backgroundColor: colors.surface, borderColor: colors.border },
+              surfaceBoxStyle,
             ]}
           >
             <Text style={[styles.boxTitle, { color: colors.text }]}>
@@ -487,7 +496,7 @@ export default function CollectionsAndStatsScreen() {
           <View
             style={[
               styles.box,
-              { backgroundColor: colors.surface, borderColor: colors.border },
+              surfaceBoxStyle,
             ]}
           >
             <Text style={[styles.boxTitle, { color: colors.text }]}>Minhas Coleções</Text>
@@ -685,7 +694,7 @@ export default function CollectionsAndStatsScreen() {
           <View
             style={[
               styles.box,
-              { backgroundColor: colors.surface, borderColor: colors.border },
+              surfaceBoxStyle,
             ]}
           >
             <Text style={[styles.boxTitle, { color: colors.text }]}>
@@ -819,11 +828,13 @@ export default function CollectionsAndStatsScreen() {
         items={activeItems}
       />
     </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
+  safeTransparent: { flex: 1, backgroundColor: 'transparent' },
   scrollContent: { padding: 16, paddingBottom: 32 },
   innerContainer: { width: '100%', maxWidth: 960, alignSelf: 'center', gap: 14 },
   pageTitle: { fontSize: 22, fontWeight: '800' },

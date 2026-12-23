@@ -15,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { AtmosphericBackground } from '../../components/AtmosphericBackground';
 import { BarcodeScannerModal } from '../../components/BarcodeScannerModal';
 import { CardShareStudioModal } from '../../components/CardShareStudioModal';
 import { CollectorShareCard } from '../../components/CollectorShareCard';
@@ -26,7 +27,7 @@ import {
   processAndStoreImage,
   resolveMediaDisplayUri,
 } from '../../services/media/ImageStorageService';
-import { useTheme } from '../../theme';
+import { getVisualSurfaceStyle, useTheme } from '../../theme';
 import {
   AcquisitionMetadata,
   CustomFieldValue,
@@ -48,7 +49,8 @@ export default function ItemDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const navigation = useNavigation();
-  const { colors } = useTheme();
+  const { colors, isDark, visualStyle } = useTheme();
+  const surfaceBoxStyle = getVisualSurfaceStyle(visualStyle, colors, isDark, 'box');
   const {
     allItems,
     collections,
@@ -399,10 +401,12 @@ export default function ItemDetailScreen() {
   };
 
   return (
-    <SafeAreaView
-      edges={['top', 'left', 'right']}
-      style={[styles.safe, { backgroundColor: colors.background }]}
-    >
+    <View style={[styles.safe, { backgroundColor: colors.background }]}>
+      <AtmosphericBackground />
+      <SafeAreaView
+        edges={['top', 'left', 'right']}
+        style={styles.safeTransparent}
+      >
       <KeyboardAvoidingView
         style={styles.safe}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -472,7 +476,7 @@ export default function ItemDetailScreen() {
           <View
             style={[
               styles.box,
-              { backgroundColor: colors.surface, borderColor: colors.border },
+              surfaceBoxStyle,
             ]}
           >
             <Text style={[styles.sectionTitle, { color: colors.text }]}>
@@ -592,7 +596,7 @@ export default function ItemDetailScreen() {
           <View
             style={[
               styles.box,
-              { backgroundColor: colors.surface, borderColor: colors.border },
+              surfaceBoxStyle,
             ]}
           >
             {collections.length > 1 ? (
@@ -692,11 +696,13 @@ export default function ItemDetailScreen() {
         resolvedPhotoUri={resolvedPrimaryUri}
       />
     </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
+  safeTransparent: { flex: 1, backgroundColor: 'transparent' },
   scrollContent: { padding: 16, paddingBottom: 32 },
   innerContainer: { width: '100%', maxWidth: 760, alignSelf: 'center', gap: 14 },
   notFound: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 12, padding: 24 },

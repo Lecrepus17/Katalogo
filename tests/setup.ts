@@ -481,6 +481,9 @@ Module.prototype.require = function (id: string) {
       useLocalSearchParams: () => mockRouter.params,
       usePathname: () => '/',
       Link: ({ children }: any) => children,
+      ThemeProvider: ({ children }: any) => children,
+      DarkTheme: { dark: true, colors: {} },
+      DefaultTheme: { dark: false, colors: {} },
       Stack: Object.assign(({ children }: any) => children, { Screen: () => null }),
       Tabs: Object.assign(({ children }: any) => children, { Screen: () => null }),
     };

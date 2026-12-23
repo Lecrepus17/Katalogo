@@ -3,17 +3,31 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React from 'react';
+import ShelfScreen from '../src/app/(tabs)/index';
 import SettingsScreen from '../src/app/(tabs)/settings';
+import { AtmosphericBackground } from '../src/components/AtmosphericBackground';
+import { CustomBottomTabBar } from '../src/components/CustomBottomTabBar';
 import {
+  buildVisualTokensForTheme,
   DEFAULT_THEME_TOKENS,
+  DEFAULT_VISUAL_STYLE_ID,
   defineThemePreset,
+  getAvailableVisualStyles,
+  getContrastingTextColor,
   getKatalogoTheme,
+  getVisualSurfaceStyle,
   hexToRgba,
+  normalizeVisualStyleId,
   resolveKatalogoTheme,
+  resolveStyledThemeColors,
+  resolveVisualStyleTokens,
   THEME_PRESET_STORAGE_KEY,
   THEME_PRESETS,
   THEME_STORAGE_KEY,
   ThemeColors,
+  VISUAL_STYLE_DEFINITIONS,
+  VISUAL_STYLE_ORDER,
+  VISUAL_STYLE_STORAGE_KEY,
 } from '../src/theme';
 import { cleanup, renderWithProviders } from './frontendTestUtils';
 
@@ -66,14 +80,12 @@ test('todos os presets em THEME_PRESETS possuem IDs únicos, tokens válidos e m
       );
     }
 
-    // Modo Escuro obrigatório
     const dark = preset.modes.dark;
     assert.equal(dark.isDark, true);
     assert.equal(dark.statusBarStyle, 'light');
     assert.equal(dark.presetId, preset.id);
     assert.equal(dark.mode, 'dark');
 
-    // Modo Claro obrigatório
     const light = preset.modes.light;
     assert.equal(light.isDark, false);
     assert.equal(light.statusBarStyle, 'dark');
@@ -91,6 +103,103 @@ test('todos os presets em THEME_PRESETS possuem IDs únicos, tokens válidos e m
       );
     }
   }
+});
+
+test('todos os 10 estilos gráficos combinam com os presets em dark e light (140 combinações)', () => {
+  assert.equal(VISUAL_STYLE_ORDER.length, 10, 'Devem existir exatamente 10 estilos gráficos');
+  const styles = getAvailableVisualStyles();
+  assert.equal(styles.length, 10);
+
+  const seenIds = new Set<string>();
+  for (const styleDef of styles) {
+    assert.ok(!seenIds.has(styleDef.id), `Estilo gráfico duplicado: ${styleDef.id}`);
+    seenIds.add(styleDef.id);
+    assert.ok(styleDef.name.trim().length > 0);
+    assert.ok(styleDef.shortName.trim().length > 0);
+    assert.ok(styleDef.subtitle.trim().length > 0);
+    assert.ok(styleDef.badge.trim().length > 0);
+    assert.ok(styleDef.description.trim().length > 0);
+    assert.ok(styleDef.icon.trim().length > 0);
+    assert.ok(styleDef.previewSwatches.length >= 3);
+    assert.equal(VISUAL_STYLE_DEFINITIONS[styleDef.id].id, styleDef.id);
+  }
+
+  let combinations = 0;
+  for (const preset of THEME_PRESETS) {
+    for (const mode of ['dark', 'light'] as const) {
+      const baseTheme = preset.modes[mode];
+      for (const styleId of VISUAL_STYLE_ORDER) {
+        const styledColors = resolveStyledThemeColors(baseTheme, styleId);
+        // Preserva sempre a cor primary do tema escolhido
+        assert.equal(styledColors.primary, baseTheme.colors.primary);
+        assert.equal(styledColors.accent, baseTheme.colors.accent);
+
+        const tokens = resolveVisualStyleTokens(baseTheme, styledColors, styleId);
+        assert.equal(tokens.id, styleId);
+        assert.equal(typeof tokens.radii.card, 'number');
+        assert.equal(typeof tokens.surfaces.borderWidth, 'number');
+        assert.ok(tokens.surfaces.cardBg.length > 0);
+        assert.ok(tokens.gradient.webCssBackground.length > 0);
+
+        const mergedTokens = buildVisualTokensForTheme(baseTheme.tokens, tokens);
+        assert.equal(mergedTokens.cardRadius, tokens.radii.card);
+        assert.equal(mergedTokens.borderWidth, tokens.surfaces.borderWidth);
+
+        const surface = getVisualSurfaceStyle(tokens, styledColors, baseTheme.isDark, 'card');
+        assert.equal(surface.borderRadius, tokens.radii.card);
+
+        combinations += 1;
+      }
+    }
+  }
+
+  assert.equal(combinations, THEME_PRESETS.length * 2 * 10);
+});
+
+test('normalizeVisualStyleId, getContrastingTextColor e overrides de superfície funcionam corretamente', () => {
+  assert.equal(normalizeVisualStyleId('vitrine_vidro'), 'vitrine_vidro');
+  assert.equal(normalizeVisualStyleId('glass'), 'vitrine_vidro');
+  assert.equal(normalizeVisualStyleId('museu'), 'museu_galeria');
+  assert.equal(normalizeVisualStyleId('brutal'), 'neo_brutal');
+  assert.equal(normalizeVisualStyleId('crt'), 'arcade_crt');
+  assert.equal(normalizeVisualStyleId('moleskine'), 'caderno_colecionador');
+  assert.equal(normalizeVisualStyleId('gondola'), 'etiqueta_mercado');
+  assert.equal(normalizeVisualStyleId('aluminio'), 'metal_escovado');
+  assert.equal(normalizeVisualStyleId('polaroid'), 'polaroid_retro');
+  assert.equal(normalizeVisualStyleId('linear'), 'soft_craft');
+  assert.equal(normalizeVisualStyleId('kindle'), 'e_ink');
+  assert.equal(normalizeVisualStyleId('inexistente'), DEFAULT_VISUAL_STYLE_ID);
+
+  assert.equal(getContrastingTextColor('#FFFFFF'), '#09090B');
+  assert.equal(getContrastingTextColor('#000000'), '#FFFFFF');
+  assert.equal(getContrastingTextColor('#FACC15'), '#09090B');
+  assert.equal(getContrastingTextColor('#1E293B'), '#FFFFFF');
+
+  const darkBase = getKatalogoTheme('dark');
+  const lightBase = getKatalogoTheme('light');
+
+  assert.equal(resolveStyledThemeColors(darkBase, 'e_ink').background, '#000000');
+  assert.equal(resolveStyledThemeColors(lightBase, 'e_ink').background, '#FAF9F5');
+  assert.equal(resolveStyledThemeColors(lightBase, 'caderno_colecionador').background, '#EFE7D4');
+  assert.equal(resolveStyledThemeColors(darkBase, 'museu_galeria').background, '#0E0E10');
+  assert.equal(resolveStyledThemeColors(darkBase, 'arcade_crt').background, '#040A08');
+  assert.equal(resolveStyledThemeColors(darkBase, 'metal_escovado').background, '#0D1014');
+
+  const eInkTokens = resolveVisualStyleTokens(
+    darkBase,
+    resolveStyledThemeColors(darkBase, 'e_ink'),
+    'e_ink'
+  );
+  assert.equal(eInkTokens.gradient.topOrbOpacity, 0);
+  assert.equal(eInkTokens.gradient.bottomOrbOpacity, 0);
+  assert.equal(eInkTokens.gradient.webCssBackground, 'none');
+
+  const eInkLightTokens = resolveVisualStyleTokens(
+    lightBase,
+    resolveStyledThemeColors(lightBase, 'e_ink'),
+    'e_ink'
+  );
+  assert.equal(eInkLightTokens.gradient.webCssBackground, 'none');
 });
 
 test('hexToRgba e defineThemePreset geram paletas completas, aceitam overrides e validam campos obrigatórios', () => {
@@ -169,13 +278,75 @@ test('getKatalogoTheme mantém retrocompatibilidade e resolveKatalogoTheme faz f
   assert.equal(fallback.name, 'Claro Mercado');
 });
 
-test('SettingsScreen exibe todos os visuais, alterna preset + claro/escuro e restaura do AsyncStorage', async () => {
+test('AtmosphericBackground e CustomBottomTabBar renderizam em Web e Android', async () => {
+  const webBg = await renderWithProviders(<AtmosphericBackground />, { platform: 'web' });
+  assert.ok(webBg.getByTestId('atmospheric-background'));
+  await cleanup();
+
+  const androidBg = await renderWithProviders(<AtmosphericBackground />, { platform: 'android' });
+  assert.ok(androidBg.getByTestId('atmospheric-background'));
+  await cleanup();
+
+  await AsyncStorage.setItem(VISUAL_STYLE_STORAGE_KEY, 'arcade_crt');
+  const navigated: string[] = [];
+  const emitted: Array<{ type: string; target?: string }> = [];
+  const routes = [
+    { key: 'r1', name: 'index' },
+    { key: 'r2', name: 'check-add' },
+    { key: 'r3', name: 'collections' },
+    { key: 'r4', name: 'settings' },
+  ];
+  const bar = await renderWithProviders(
+    <CustomBottomTabBar
+      state={{ index: 0, routes }}
+      emitter={{
+        emit: (ev: any) => {
+          emitted.push(ev);
+          return { defaultPrevented: false };
+        },
+      }}
+      navigateToTab={(routeKey: string) => navigated.push(`key:${routeKey}`)}
+    />,
+    { platform: 'web' }
+  );
+  assert.ok(bar.getByTestId('custom-bottom-tab-bar'));
+  assert.ok(bar.getByText('[PRATELEIRA]'));
+  await bar.firePress(bar.getByTestId('tab-button-settings'));
+  assert.deepEqual(navigated, ['key:r4']);
+  assert.equal(emitted[0]?.type, 'tabPress');
+  assert.equal(emitted[0]?.target, 'r4');
+  await cleanup();
+
+  const fallbackNavigated: string[] = [];
+  const barFallback = await renderWithProviders(
+    <CustomBottomTabBar
+      state={{ index: 0, routes }}
+      navigation={{
+        emit: () => ({ defaultPrevented: false }),
+        navigate: (name: string) => fallbackNavigated.push(name),
+      }}
+    />,
+    { platform: 'android' }
+  );
+  await barFallback.firePress(barFallback.getByTestId('tab-button-collections'));
+  assert.deepEqual(fallbackNavigated, ['collections']);
+});
+
+test('SettingsScreen exibe os 7 temas + 10 estilos gráficos e persiste tudo no AsyncStorage', async () => {
   const screen = await renderWithProviders(<SettingsScreen />);
 
   for (const preset of THEME_PRESETS) {
     assert.ok(
       screen.getByTestId(`theme-preset-${preset.id}`),
       `Preset ${preset.id} deve estar visível no seletor`
+    );
+  }
+
+  assert.ok(screen.getByTestId('visual-style-switcher'));
+  for (const styleId of VISUAL_STYLE_ORDER) {
+    assert.ok(
+      screen.getByTestId(`visual-style-option-${styleId}`),
+      `Estilo gráfico ${styleId} deve estar visível no seletor`
     );
   }
 
@@ -190,19 +361,38 @@ test('SettingsScreen exibe todos os visuais, alterna preset + claro/escuro e res
   await screen.firePress(screen.getByTestId('theme-preset-cyber_neon'));
   assert.ok(screen.getByText('Neon Arcade (Claro)'));
 
+  await screen.firePress(screen.getByTestId('visual-style-option-neo_brutal'));
+
   const savedPreset = await AsyncStorage.getItem(THEME_PRESET_STORAGE_KEY);
   const savedMode = await AsyncStorage.getItem(THEME_STORAGE_KEY);
+  const savedStyle = await AsyncStorage.getItem(VISUAL_STYLE_STORAGE_KEY);
   assert.equal(savedPreset, 'cyber_neon');
   assert.equal(savedMode, 'light');
+  assert.equal(savedStyle, 'neo_brutal');
 
-  // Limpa apenas o DOM sem zerar AsyncStorage? cleanup() limpa o mock, então testamos pré-populado em seguida
   await cleanup();
 
   await AsyncStorage.setItem(THEME_PRESET_STORAGE_KEY, 'sunset_amber');
   await AsyncStorage.setItem(THEME_STORAGE_KEY, 'light');
+  await AsyncStorage.setItem(VISUAL_STYLE_STORAGE_KEY, 'polaroid_retro');
   const restored = await renderWithProviders(<SettingsScreen />);
   assert.ok(restored.getByText('Âmbar Retrô (Claro)'));
+  assert.ok(restored.getByText('Polaroid'));
 
   await restored.firePress(restored.getByTestId('theme-mode-dark'));
   assert.ok(restored.getByText('Âmbar Retrô (Escuro)'));
+});
+
+test('ShelfScreen abre o modal de aparência/estilos, troca o estilo gráfico e fecha', async () => {
+  const shelf = await renderWithProviders(<ShelfScreen />);
+  assert.ok(shelf.getByTestId('open-appearance-modal-btn'));
+  assert.equal(shelf.queryByTestId('theme-appearance-modal'), null);
+
+  await shelf.firePress(shelf.getByTestId('open-appearance-modal-btn'));
+  assert.ok(shelf.getByTestId('theme-appearance-modal'));
+  await shelf.firePress(shelf.getByTestId('visual-style-option-arcade_crt'));
+  assert.equal(await AsyncStorage.getItem(VISUAL_STYLE_STORAGE_KEY), 'arcade_crt');
+
+  await shelf.firePress(shelf.getByTestId('theme-appearance-modal-close'));
+  assert.equal(shelf.queryByTestId('theme-appearance-modal'), null);
 });

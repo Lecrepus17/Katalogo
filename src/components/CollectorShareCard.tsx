@@ -44,9 +44,12 @@ export const CollectorShareCard = React.forwardRef<
     },
     ref
   ) => {
-    const { colors, tokens } = useTheme();
+    const { colors, tokens, visualStyle } = useTheme();
     const uri = resolvedPhotoUri || item.media[0]?.uri || item.media[0]?.thumbnailUri;
-    const baseAccent = collection.accentColor || template.accentColor || colors.primary;
+    const baseAccent =
+      cardStylePreset === 'current'
+        ? colors.primary || collection.accentColor || template.accentColor
+        : collection.accentColor || template.accentColor || colors.primary;
     const palette = resolveCardPalette(cardStylePreset, {
       background: colors.background,
       surface: colors.surface,
@@ -69,6 +72,7 @@ export const CollectorShareCard = React.forwardRef<
             borderColor: accent,
             borderRadius: tokens.cardRadius,
             borderWidth: Math.max(2, tokens.borderWidth),
+            borderStyle: visualStyle.surfaces.borderStyle,
           },
         ]}
       >
@@ -117,7 +121,14 @@ export const CollectorShareCard = React.forwardRef<
           </View>
         )}
 
-        <Text style={[styles.title, { color: palette.text }]}>{item.displayTitle}</Text>
+        <Text
+          style={[
+            styles.title,
+            { color: palette.text, fontFamily: visualStyle.fonts.display },
+          ]}
+        >
+          {item.displayTitle}
+        </Text>
 
         <View style={styles.metaGrid}>
           {template.fields.slice(0, 6).map((field) => {

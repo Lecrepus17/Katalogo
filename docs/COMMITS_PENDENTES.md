@@ -6,11 +6,24 @@ Registro das alterações prontas para commit no padrão **Conventional Commits*
 
 ## ⏳ Fila de Commits Pendentes
 
-*(Nenhum commit pendente na fila)*
+*(Nenhum commit pendente no momento.)*
 
 ---
 
 ## 📜 Histórico de Commits Recentes
+
+### ✅ 12. Sistema de 10 Estilos de Interface Gráfica (inspirado no OrdoCompanion):
+- **Título**: `feat(theme,ui,tests,docs): implementa 10 estilos de interface grafica combinaveis com temas e modos`
+- **Descrição**:
+  - Arquitetura em 3 eixos ortogonais (Modo × 7 Temas × 10 Estilos Gráficos = 140 combinações), com `typography.ts`, `visualStyles.ts`, `ThemeContext.tsx`, `AtmosphericBackground`, `CustomBottomTabBar`, `ThemeAppearanceSelector` e `ThemeAppearanceModal`
+  - Aplicação em todas as telas e cards + correções pós-inspeção visual no Chrome (navegação `navigateToTab`/`emitter`, `backgroundImage: 'none'` em `e_ink`, `NavThemeProvider` eliminando faixa `#f2f2f2`, header responsivo `< 480px`, `CollectorShareCard` seguindo tema ativo, rótulo `Compartilhar` e badge `Ativo` sobreposto)
+  - Validação completa: `npm run test:all` verde (`74/74`, `tsc --noEmit` limpo) e `5/5 PASS` na re-verificação visual no Chrome
+
+### ✅ 11. Correção de imagens quebradas no PDF Android (`KAT-SR4JU`) + pendência Discord:
+- **Título**: `fix(export,media,android,tests,docs): corrige imagens quebradas no PDF Android embutindo base64`
+- **Descrição**:
+  - Converte fotos locais/pós-sync/Web para `data:image/...;base64,...` compactado (`readMediaDataUriForPrint`), bloqueia `file://` no WebView do `expo-print`, remove corte de 120 fotos e exibe progresso em `CatalogPdfExportModal`
+  - Registra `SOL-MEL-001` e move `SOL-ERR-001` (`KAT-SR4JU`) para implementadas em `docs/SOLICITACOES.md`
 
 ### ✅ Preparação da Release v0.5.0 (versionCode 5):
 ```bash

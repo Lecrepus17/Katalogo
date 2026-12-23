@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { resolveMediaDisplayUri } from '../services/media/ImageStorageService';
-import { useTheme } from '../theme';
+import { getVisualSurfaceStyle, useTheme } from '../theme';
 import { CatalogItem, CollectionTemplate, ItemStatus } from '../types/collection';
 
 export const STATUS_LABELS: Record<ItemStatus, string> = {
@@ -34,7 +34,7 @@ function CatalogItemCardBase({
   selected = false,
   testID,
 }: CatalogItemCardProps) {
-  const { colors, tokens } = useTheme();
+  const { colors, isDark, visualStyle } = useTheme();
   const [thumbUri, setThumbUri] = useState<string>(item.media[0]?.thumbnailUri || item.media[0]?.uri || '');
 
   useEffect(() => {
@@ -67,7 +67,17 @@ function CatalogItemCardBase({
       ? colors.warningSoft
       : colors.infoSoft;
 
+  const isBracket = visualStyle.flags.useBracketMeta;
+  const isPolaroid = visualStyle.flags.usePhotoFrame;
+  const isCompact = visualStyle.flags.useCompactDensity;
+  const surfaceStyle = getVisualSurfaceStyle(visualStyle, colors, isDark, 'card');
+
+  const rawStatusLabel = STATUS_LABELS[item.status];
+  const displayStatusLabel = isBracket ? `[${rawStatusLabel}]` : rawStatusLabel;
+
   const volume = item.customFields.volumeMl;
+  const displayVolume = volume ? (isBracket ? `[${String(volume)} mL]` : `${String(volume)} mL`) : '';
+
   const subtitleParts: string[] = [];
   for (const key of template.subtitleFieldKeys) {
     const val = item.customFields[key];
@@ -86,11 +96,12 @@ function CatalogItemCardBase({
         disabled={!onPress && !onLongPress}
         style={[
           styles.listCard,
-          {
-            backgroundColor: selected ? colors.primarySoft : colors.surface,
-            borderColor: selected ? colors.primary : colors.border,
-            borderRadius: tokens.cardRadius,
-            borderWidth: selected ? Math.max(2, tokens.borderWidth) : tokens.borderWidth,
+          surfaceStyle,
+          isCompact && styles.listCardCompact,
+          selected && {
+            backgroundColor: colors.primarySoft,
+            borderColor: colors.primary,
+            borderWidth: Math.max(2, visualStyle.surfaces.borderWidth),
           },
         ]}
       >
@@ -107,12 +118,26 @@ function CatalogItemCardBase({
             <Ionicons
               name={selected ? 'checkmark' : 'ellipse-outline'}
               size={14}
-              color={selected ? colors.primaryText : colors.textMuted}
+              color={selected ? visualStyle.surfaces.onPrimary : colors.textMuted}
             />
           </View>
         ) : null}
 
-        <View style={[styles.listThumbWrap, { backgroundColor: colors.surfaceElevated }]}>
+        <View
+          style={[
+            styles.listThumbWrap,
+            {
+              backgroundColor: colors.surfaceElevated,
+              borderRadius: Math.max(0, Math.min(visualStyle.radii.cardCompact, 10)),
+            },
+            isPolaroid && {
+              borderWidth: 1,
+              borderColor: visualStyle.surfaces.borderStrong,
+              padding: 3,
+              paddingBottom: 6,
+            },
+          ]}
+        >
           {thumbUri ? (
             <Image source={{ uri: thumbUri }} style={styles.image} resizeMode="contain" />
           ) : (
@@ -122,27 +147,57 @@ function CatalogItemCardBase({
 
         <View style={styles.listBody}>
           <View style={styles.listTopRow}>
-            <View style={[styles.statusPill, { backgroundColor: statusBg }]}>
-              <Text style={[styles.statusText, { color: statusColor }]} numberOfLines={1}>
-                {STATUS_LABELS[item.status]}
+            <View
+              style={[
+                styles.statusPill,
+                {
+                  backgroundColor: statusBg,
+                  borderRadius: visualStyle.radii.badge,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.statusText,
+                  { color: statusColor, fontFamily: visualStyle.fonts.mono },
+                ]}
+                numberOfLines={1}
+              >
+                {displayStatusLabel}
               </Text>
             </View>
-            {volume ? (
-              <Text style={[styles.listVolume, { color: colors.primary }]}>
-                {String(volume)} mL
+            {displayVolume ? (
+              <Text
+                style={[
+                  styles.listVolume,
+                  { color: colors.primary, fontFamily: visualStyle.fonts.mono },
+                ]}
+              >
+                {displayVolume}
               </Text>
             ) : null}
             {item.acquisition?.notaPessoal ? (
               <View style={styles.ratingRowInline}>
                 <Ionicons name="star" size={11} color={colors.accent} />
-                <Text style={[styles.ratingText, { color: colors.textSecondary }]}>
+                <Text
+                  style={[
+                    styles.ratingText,
+                    { color: colors.textSecondary, fontFamily: visualStyle.fonts.mono },
+                  ]}
+                >
                   {item.acquisition.notaPessoal}
                 </Text>
               </View>
             ) : null}
           </View>
 
-          <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
+          <Text
+            style={[
+              styles.title,
+              { color: colors.text, fontFamily: visualStyle.fonts.display },
+            ]}
+            numberOfLines={1}
+          >
             {item.displayTitle}
           </Text>
 
@@ -166,11 +221,12 @@ function CatalogItemCardBase({
       style={[
         styles.card,
         compact && styles.cardCompact,
-        {
-          backgroundColor: selected ? colors.primarySoft : colors.surface,
-          borderColor: selected ? colors.primary : colors.border,
-          borderRadius: tokens.cardRadius,
-          borderWidth: selected ? Math.max(2, tokens.borderWidth) : tokens.borderWidth,
+        surfaceStyle,
+        isPolaroid && styles.polaroidCard,
+        selected && {
+          backgroundColor: colors.primarySoft,
+          borderColor: colors.primary,
+          borderWidth: Math.max(2, visualStyle.surfaces.borderWidth),
         },
       ]}
     >
@@ -179,6 +235,13 @@ function CatalogItemCardBase({
           styles.mediaWrap,
           compact && styles.mediaWrapCompact,
           { backgroundColor: colors.surfaceElevated },
+          isPolaroid && [
+            styles.polaroidMediaFrame,
+            {
+              borderColor: colors.border,
+              borderRadius: Math.max(2, visualStyle.radii.cardCompact - 2),
+            },
+          ],
         ]}
       >
         {thumbUri ? (
@@ -186,7 +249,14 @@ function CatalogItemCardBase({
         ) : (
           <View style={styles.placeholderWrap}>
             <Ionicons name={template.icon as any} size={compact ? 28 : 36} color={colors.textMuted} />
-            <Text style={[styles.placeholderLabel, { color: colors.textMuted }]}>Sem foto</Text>
+            <Text
+              style={[
+                styles.placeholderLabel,
+                { color: colors.textMuted, fontFamily: visualStyle.fonts.mono },
+              ]}
+            >
+              Sem foto
+            </Text>
           </View>
         )}
 
@@ -203,26 +273,71 @@ function CatalogItemCardBase({
             <Ionicons
               name={selected ? 'checkmark' : 'ellipse-outline'}
               size={14}
-              color={selected ? colors.primaryText : '#F8FAFC'}
+              color={selected ? visualStyle.surfaces.onPrimary : '#F8FAFC'}
             />
           </View>
         ) : null}
 
-        {volume ? (
-          <View style={[styles.volumeBadge, { backgroundColor: colors.background }]}>
-            <Text style={[styles.volumeText, { color: colors.primary }]}>{String(volume)} mL</Text>
+        {displayVolume ? (
+          <View
+            style={[
+              styles.volumeBadge,
+              {
+                backgroundColor: colors.background,
+                borderColor: visualStyle.flags.useDashedBorders ? colors.primary : colors.border,
+                borderWidth: visualStyle.id === 'e_ink' || visualStyle.flags.useDashedBorders ? 1 : 0,
+                borderStyle: visualStyle.surfaces.borderStyle,
+                borderRadius: visualStyle.radii.badge,
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.volumeText,
+                { color: colors.primary, fontFamily: visualStyle.fonts.mono },
+              ]}
+            >
+              {displayVolume}
+            </Text>
           </View>
         ) : null}
       </View>
 
-      <View style={styles.body}>
-        <View style={[styles.statusPill, { backgroundColor: statusBg }]}>
-          <Text style={[styles.statusText, { color: statusColor }]} numberOfLines={1}>
-            {STATUS_LABELS[item.status]}
+      <View
+        style={[
+          styles.body,
+          isCompact && styles.bodyCompact,
+          isPolaroid && styles.polaroidBody,
+        ]}
+      >
+        <View
+          style={[
+            styles.statusPill,
+            {
+              backgroundColor: statusBg,
+              borderRadius: visualStyle.radii.badge,
+            },
+          ]}
+        >
+          <Text
+            style={[
+              styles.statusText,
+              { color: statusColor, fontFamily: visualStyle.fonts.mono },
+            ]}
+            numberOfLines={1}
+          >
+            {displayStatusLabel}
           </Text>
         </View>
 
-        <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>
+        <Text
+          style={[
+            styles.title,
+            isCompact && styles.titleCompact,
+            { color: colors.text, fontFamily: visualStyle.fonts.display },
+          ]}
+          numberOfLines={2}
+        >
           {item.displayTitle}
         </Text>
 
@@ -235,7 +350,12 @@ function CatalogItemCardBase({
         {item.acquisition?.notaPessoal ? (
           <View style={styles.ratingRow}>
             <Ionicons name="star" size={12} color={colors.accent} />
-            <Text style={[styles.ratingText, { color: colors.textSecondary }]}>
+            <Text
+              style={[
+                styles.ratingText,
+                { color: colors.textSecondary, fontFamily: visualStyle.fonts.mono },
+              ]}
+            >
               {item.acquisition.notaPessoal}/5
             </Text>
           </View>
@@ -253,6 +373,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     overflow: 'hidden',
   },
+  polaroidCard: {
+    padding: 7,
+    paddingBottom: 12,
+  },
   cardCompact: {
     width: 170,
   },
@@ -263,6 +387,10 @@ const styles = StyleSheet.create({
     position: 'relative',
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  polaroidMediaFrame: {
+    borderWidth: 1,
+    overflow: 'hidden',
   },
   mediaWrapCompact: {
     height: 150,
@@ -291,12 +419,22 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   volumeText: {
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '800',
   },
   body: {
     padding: 10,
     gap: 5,
+  },
+  bodyCompact: {
+    padding: 8,
+    gap: 3,
+  },
+  polaroidBody: {
+    paddingHorizontal: 4,
+    paddingTop: 10,
+    paddingBottom: 2,
+    gap: 4,
   },
   statusPill: {
     alignSelf: 'flex-start',
@@ -312,6 +450,10 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
     lineHeight: 18,
+  },
+  titleCompact: {
+    fontSize: 13,
+    lineHeight: 16,
   },
   subtitle: {
     fontSize: 12,
@@ -333,6 +475,10 @@ const styles = StyleSheet.create({
     padding: 8,
     gap: 10,
     width: '100%',
+  },
+  listCardCompact: {
+    padding: 6,
+    gap: 8,
   },
   listThumbWrap: {
     width: 56,

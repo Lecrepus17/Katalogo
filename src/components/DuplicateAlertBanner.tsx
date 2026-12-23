@@ -15,7 +15,7 @@ export function DuplicateAlertBanner({
   template,
   onSelectItem,
 }: DuplicateAlertBannerProps) {
-  const { colors, tokens } = useTheme();
+  const { colors, tokens, visualStyle } = useTheme();
   if (!report) return null;
 
   const palette =
@@ -37,10 +37,18 @@ export function DuplicateAlertBanner({
           borderColor: palette.border,
           borderRadius: tokens.boxRadius,
           borderWidth: tokens.borderWidth,
+          borderStyle: visualStyle.surfaces.borderStyle,
         },
       ]}
     >
-      <Text style={[styles.headline, { color: palette.titleColor }]}>{report.headline}</Text>
+      <Text
+        style={[
+          styles.headline,
+          { color: palette.titleColor, fontFamily: visualStyle.fonts.display },
+        ]}
+      >
+        {report.headline}
+      </Text>
       <Text style={[styles.subheadline, { color: colors.textSecondary }]}>
         {report.subheadline}
       </Text>

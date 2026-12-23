@@ -18,9 +18,22 @@ import {
   ThemePresetDefinition,
   ThemeVisualTokens,
 } from './types';
+import {
+  buildVisualTokensForTheme,
+  DEFAULT_VISUAL_STYLE_ID,
+  getAvailableVisualStyles,
+  normalizeVisualStyleId,
+  resolveStyledThemeColors,
+  resolveVisualStyleTokens,
+  VISUAL_STYLE_ORDER,
+  VisualStyleDefinition,
+  VisualStyleId,
+  VisualStyleTokens,
+} from './visualStyles';
 
 export const THEME_STORAGE_KEY = '@katalogo:theme_mode_v1';
 export const THEME_PRESET_STORAGE_KEY = '@katalogo:theme_preset_v1';
+export const VISUAL_STYLE_STORAGE_KEY = '@katalogo:visual_style_v1';
 
 export interface ThemeContextValue {
   theme: KatalogoTheme;
@@ -28,6 +41,9 @@ export interface ThemeContextValue {
   themePresetId: ThemePresetId;
   themePreset: ThemePresetDefinition;
   availablePresets: readonly ThemePresetDefinition[];
+  visualStyleId: VisualStyleId;
+  visualStyle: VisualStyleTokens;
+  availableVisualStyles: VisualStyleDefinition[];
   colors: ThemeColors;
   tokens: ThemeVisualTokens;
   isDark: boolean;
@@ -35,9 +51,17 @@ export interface ThemeContextValue {
   toggleThemeMode: () => Promise<void>;
   setThemePreset: (presetId: ThemePresetId) => Promise<void>;
   cycleThemePreset: () => Promise<void>;
+  setVisualStyleId: (styleId: VisualStyleId) => Promise<void>;
+  cycleVisualStyle: () => Promise<void>;
 }
 
 const DEFAULT_PRESET = getThemePreset(DEFAULT_THEME_PRESET_ID);
+const DEFAULT_VISUAL_STYLE = resolveVisualStyleTokens(
+  DARK_VITRINE_THEME,
+  DARK_VITRINE_THEME.colors,
+  DEFAULT_VISUAL_STYLE_ID
+);
+const DEFAULT_AVAILABLE_VISUAL_STYLES = getAvailableVisualStyles();
 
 const ThemeContext = createContext<ThemeContextValue>({
   theme: DARK_VITRINE_THEME,
@@ -45,32 +69,42 @@ const ThemeContext = createContext<ThemeContextValue>({
   themePresetId: DEFAULT_THEME_PRESET_ID,
   themePreset: DEFAULT_PRESET,
   availablePresets: THEME_PRESETS,
+  visualStyleId: DEFAULT_VISUAL_STYLE_ID,
+  visualStyle: DEFAULT_VISUAL_STYLE,
+  availableVisualStyles: DEFAULT_AVAILABLE_VISUAL_STYLES,
   colors: DARK_VITRINE_THEME.colors,
-  tokens: DARK_VITRINE_THEME.tokens,
+  tokens: buildVisualTokensForTheme(DARK_VITRINE_THEME.tokens, DEFAULT_VISUAL_STYLE),
   isDark: true,
   setThemeMode: async () => {},
   toggleThemeMode: async () => {},
   setThemePreset: async () => {},
   cycleThemePreset: async () => {},
+  setVisualStyleId: async () => {},
+  cycleVisualStyle: async () => {},
 });
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [themeMode, setThemeModeState] = useState<ThemeMode>('dark');
   const [themePresetId, setThemePresetIdState] = useState<ThemePresetId>(DEFAULT_THEME_PRESET_ID);
+  const [visualStyleId, setVisualStyleIdState] = useState<VisualStyleId>(DEFAULT_VISUAL_STYLE_ID);
 
   useEffect(() => {
     let mounted = true;
     Promise.all([
       AsyncStorage.getItem(THEME_STORAGE_KEY),
       AsyncStorage.getItem(THEME_PRESET_STORAGE_KEY),
+      AsyncStorage.getItem(VISUAL_STYLE_STORAGE_KEY),
     ])
-      .then(([savedMode, savedPreset]) => {
+      .then(([savedMode, savedPreset, savedStyle]) => {
         if (!mounted) return;
         if (savedMode === 'light' || savedMode === 'dark') {
           setThemeModeState(savedMode);
         }
         if (savedPreset && THEME_PRESET_MAP[savedPreset]) {
           setThemePresetIdState(savedPreset);
+        }
+        if (savedStyle) {
+          setVisualStyleIdState(normalizeVisualStyleId(savedStyle));
         }
       })
       .catch(() => {});
@@ -80,9 +114,33 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const themePreset = useMemo(() => getThemePreset(themePresetId), [themePresetId]);
-  const theme = useMemo(
+  const rawTheme = useMemo(
     () => resolveKatalogoTheme(themePresetId, themeMode),
     [themePresetId, themeMode]
+  );
+
+  const styledColors = useMemo(
+    () => resolveStyledThemeColors(rawTheme, visualStyleId),
+    [rawTheme, visualStyleId]
+  );
+
+  const visualStyle = useMemo(
+    () => resolveVisualStyleTokens(rawTheme, styledColors, visualStyleId),
+    [rawTheme, styledColors, visualStyleId]
+  );
+
+  const mergedTokens = useMemo(
+    () => buildVisualTokensForTheme(rawTheme.tokens, visualStyle),
+    [rawTheme.tokens, visualStyle]
+  );
+
+  const theme = useMemo<KatalogoTheme>(
+    () => ({
+      ...rawTheme,
+      colors: styledColors,
+      tokens: mergedTokens,
+    }),
+    [rawTheme, styledColors, mergedTokens]
   );
 
   useEffect(() => {
@@ -134,6 +192,22 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     await setThemePreset(THEME_PRESETS[nextIndex].id);
   }, [themePreset.id, setThemePreset]);
 
+  const setVisualStyleId = useCallback(async (styleId: VisualStyleId) => {
+    const normalized = normalizeVisualStyleId(styleId);
+    setVisualStyleIdState(normalized);
+    try {
+      await AsyncStorage.setItem(VISUAL_STYLE_STORAGE_KEY, normalized);
+    } catch {}
+  }, []);
+
+  const cycleVisualStyle = useCallback(async () => {
+    const currentIndex = VISUAL_STYLE_ORDER.indexOf(visualStyleId);
+    const nextIndex = currentIndex >= 0 ? (currentIndex + 1) % VISUAL_STYLE_ORDER.length : 0;
+    await setVisualStyleId(VISUAL_STYLE_ORDER[nextIndex]);
+  }, [visualStyleId, setVisualStyleId]);
+
+  const availableVisualStyles = useMemo(() => getAvailableVisualStyles(), []);
+
   const value = useMemo<ThemeContextValue>(
     () => ({
       theme,
@@ -141,6 +215,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       themePresetId: themePreset.id,
       themePreset,
       availablePresets: THEME_PRESETS,
+      visualStyleId: visualStyle.id,
+      visualStyle,
+      availableVisualStyles,
       colors: theme.colors,
       tokens: theme.tokens,
       isDark: theme.isDark,
@@ -148,15 +225,21 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       toggleThemeMode,
       setThemePreset,
       cycleThemePreset,
+      setVisualStyleId,
+      cycleVisualStyle,
     }),
     [
       theme,
       themeMode,
       themePreset,
+      visualStyle,
+      availableVisualStyles,
       setThemeMode,
       toggleThemeMode,
       setThemePreset,
       cycleThemePreset,
+      setVisualStyleId,
+      cycleVisualStyle,
     ]
   );
 
@@ -165,4 +248,31 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
 export function useTheme(): ThemeContextValue {
   return useContext(ThemeContext);
+}
+
+// Cache global de estilos por chave composta `${presetId}:${mode}:${visualStyleId}`
+const stylesCache = new Map<string, WeakMap<Function, unknown>>();
+
+/**
+ * Hook para criar e memoizar estilos reativos ao tema, modo e estilo gráfico ativo.
+ */
+export function useThemedStyles<T extends Record<string, any>>(
+  styleFactory: (colors: ThemeColors, isDark: boolean, visualStyle: VisualStyleTokens) => T
+): T {
+  const { colors, isDark, themePresetId, themeMode, visualStyleId, visualStyle } = useTheme();
+  const cacheKey = `${themePresetId}:${themeMode}:${visualStyleId}`;
+
+  return useMemo(() => {
+    let bucket = stylesCache.get(cacheKey);
+    if (!bucket) {
+      bucket = new WeakMap();
+      stylesCache.set(cacheKey, bucket);
+    }
+    let cached = bucket.get(styleFactory);
+    if (!cached) {
+      cached = styleFactory(colors, isDark, visualStyle);
+      bucket.set(styleFactory, cached);
+    }
+    return cached as T;
+  }, [colors, isDark, visualStyle, cacheKey, styleFactory]);
 }

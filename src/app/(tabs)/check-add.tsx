@@ -15,6 +15,7 @@ import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { AtmosphericBackground } from '../../components/AtmosphericBackground';
 import { BarcodeScannerModal } from '../../components/BarcodeScannerModal';
 import { DuplicateAlertBanner } from '../../components/DuplicateAlertBanner';
 import { DynamicItemForm } from '../../components/DynamicItemForm';
@@ -27,7 +28,7 @@ import {
   readStoredMediaBase64,
 } from '../../services/media/ImageStorageService';
 import { startVoiceSearch } from '../../services/voice/VoiceSearchService';
-import { useTheme } from '../../theme';
+import { getVisualSurfaceStyle, useTheme } from '../../theme';
 import { BatchQueueItemStatus } from '../../types/ai';
 import {
   AcquisitionMetadata,
@@ -118,7 +119,8 @@ function getBatchStatusPresentation(
 
 export default function CheckAndAddScreen() {
   const router = useRouter();
-  const { colors } = useTheme();
+  const { colors, isDark, visualStyle } = useTheme();
+  const surfaceBoxStyle = getVisualSurfaceStyle(visualStyle, colors, isDark, 'box');
   const {
     activeCollection,
     activeTemplate,
@@ -789,22 +791,29 @@ export default function CheckAndAddScreen() {
   useKeepScreenAwake(isBatchBusy, 'katalogo-batch-import');
 
   return (
-    <SafeAreaView
-      edges={['top', 'left', 'right']}
-      style={[styles.safe, { backgroundColor: colors.background }]}
-    >
-      <KeyboardAvoidingView
-        style={styles.safe}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    <View style={[styles.safe, { backgroundColor: colors.background }]}>
+      <AtmosphericBackground />
+      <SafeAreaView
+        edges={['top', 'left', 'right']}
+        style={styles.safeTransparent}
       >
-        <ScrollView
-          contentContainerStyle={styles.scrollContent}
-          keyboardShouldPersistTaps="handled"
+        <KeyboardAvoidingView
+          style={styles.safe}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
-        <View style={styles.innerContainer}>
-          <Text style={[styles.pageTitle, { color: colors.text }]}>
-            Catalogar & Consulta Rápida
-          </Text>
+          <ScrollView
+            contentContainerStyle={styles.scrollContent}
+            keyboardShouldPersistTaps="handled"
+          >
+          <View style={styles.innerContainer}>
+            <Text
+              style={[
+                styles.pageTitle,
+                { color: colors.text, fontFamily: visualStyle.fonts.display },
+              ]}
+            >
+              Catalogar & Consulta Rápida
+            </Text>
           <Text style={[styles.pageSubtitle, { color: colors.textMuted }]}>
             Coleção ativa: {activeCollection.name} ({activeItems.length} itens salvos)
           </Text>
@@ -865,7 +874,7 @@ export default function CheckAndAddScreen() {
               <View
                 style={[
                   styles.box,
-                  { backgroundColor: colors.surface, borderColor: colors.border },
+                  surfaceBoxStyle,
                 ]}
               >
                 <Text style={[styles.boxTitle, { color: colors.text }]}>
@@ -1027,7 +1036,7 @@ export default function CheckAndAddScreen() {
                 <View
                   style={[
                     styles.box,
-                    { backgroundColor: colors.surface, borderColor: colors.border },
+                    surfaceBoxStyle,
                   ]}
                 >
                   <Text style={[styles.metaNote, { color: colors.textSecondary }]}>
@@ -1070,7 +1079,7 @@ export default function CheckAndAddScreen() {
               <View
                 style={[
                   styles.box,
-                  { backgroundColor: colors.surface, borderColor: colors.border },
+                  surfaceBoxStyle,
                 ]}
               >
                 <View style={styles.stepHeaderRow}>
@@ -1250,7 +1259,7 @@ export default function CheckAndAddScreen() {
               <View
                 style={[
                   styles.box,
-                  { backgroundColor: colors.surface, borderColor: colors.border },
+                  surfaceBoxStyle,
                 ]}
               >
                 <View style={styles.stepHeaderRow}>
@@ -1305,7 +1314,7 @@ export default function CheckAndAddScreen() {
               <View
                 style={[
                   styles.box,
-                  { backgroundColor: colors.surface, borderColor: colors.border },
+                  surfaceBoxStyle,
                 ]}
               >
                 <Text style={[styles.boxTitle, { color: colors.text }]}>
@@ -1934,11 +1943,13 @@ export default function CheckAndAddScreen() {
         onClose={() => setViewerState((prev) => ({ ...prev, visible: false }))}
       />
     </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
+  safeTransparent: { flex: 1, backgroundColor: 'transparent' },
   scrollContent: { padding: 16, paddingBottom: 32 },
   innerContainer: { width: '100%', maxWidth: 960, alignSelf: 'center', gap: 12 },
   pageTitle: { fontSize: 22, fontWeight: '800' },
