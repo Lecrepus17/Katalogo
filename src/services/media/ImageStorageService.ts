@@ -326,6 +326,143 @@ export async function resolveMediaDisplayUri(
   return candidate;
 }
 
+const PRINT_MAX_WIDTH = 280;
+const PRINT_COMPRESS = 0.68;
+const PRINT_MAX_RAW_BYTES = 40 * 1024;
+
+function sanitizeImageDataUri(uri: string): string {
+  const trimmed = uri.trim();
+  const commaIdx = trimmed.indexOf(',');
+  if (commaIdx < 0) return trimmed.replace(/[\r\n\s]+/g, '');
+  const header = trimmed.slice(0, commaIdx + 1);
+  const payload = trimmed.slice(commaIdx + 1).replace(/[\r\n\s]+/g, '');
+  return `${header}${payload}`;
+}
+
+function inferImageMimeType(uri: string, fallback?: string): string {
+  const lower = uri.toLowerCase().split('?')[0];
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  if (fallback && fallback.toLowerCase().startsWith('image/')) return fallback;
+  return 'image/jpeg';
+}
+
+/**
+ * Converte uma imagem para Data URI (`data:image/...;base64,...`) pronta para
+ * incorporação segura em HTML de impressão/PDF (especialmente no WebView Android do expo-print,
+ * onde URIs `file://` são bloqueadas).
+ */
+export async function readMediaDataUriForPrint(
+  asset: ItemMediaAsset,
+  options?: { maxWidth?: number; compress?: number; maxRawBytes?: number }
+): Promise<string | null> {
+  const maxWidth = options?.maxWidth ?? PRINT_MAX_WIDTH;
+  const compress = options?.compress ?? PRINT_COMPRESS;
+  const maxRawBytes = options?.maxRawBytes ?? PRINT_MAX_RAW_BYTES;
+
+  const directCandidates = [asset.thumbnailUri, asset.uri];
+  for (const candidate of directCandidates) {
+    if (candidate && candidate.startsWith('data:image/')) {
+      return sanitizeImageDataUri(candidate);
+    }
+  }
+  for (const candidate of directCandidates) {
+    if (candidate && (candidate.startsWith('https://') || candidate.startsWith('http://'))) {
+      return candidate;
+    }
+  }
+
+  if (Platform.OS === 'web') {
+    if (!asset.sha256) return null;
+    const stored = await readFromWebMediaStore(asset.sha256);
+    const dataUri = stored?.thumbDataUri || stored?.fullDataUri || '';
+    return dataUri.startsWith('data:image/') ? sanitizeImageDataUri(dataUri) : null;
+  }
+
+  const base = getNativeBaseDir();
+  const thumbDir = `${base}thumbs/`;
+  const fullDir = `${base}full/`;
+
+  const rawCandidates: Array<{ uri?: string; isThumb: boolean }> = [
+    { uri: asset.thumbnailUri, isThumb: true },
+    { uri: asset.sha256 ? `${thumbDir}${asset.sha256}_thumb.jpg` : undefined, isThumb: true },
+    { uri: asset.uri, isThumb: false },
+    { uri: asset.sha256 ? `${fullDir}${asset.sha256}.jpg` : undefined, isThumb: false },
+  ];
+
+  const seen = new Set<string>();
+  const candidates: Array<{ uri: string; isThumb: boolean }> = [];
+  for (const entry of rawCandidates) {
+    const uri = entry.uri?.trim();
+    if (!uri || uri.startsWith('idb://') || seen.has(uri)) continue;
+    seen.add(uri);
+    candidates.push({ uri, isThumb: entry.isThumb });
+  }
+
+  let chosen: { uri: string; isThumb: boolean; size?: number } | null = null;
+  for (const candidate of candidates) {
+    try {
+      const info = await FileSystem.getInfoAsync(candidate.uri);
+      if (info.exists && !info.isDirectory) {
+        chosen = {
+          uri: candidate.uri,
+          isThumb: candidate.isThumb,
+          size: typeof info.size === 'number' ? info.size : undefined,
+        };
+        break;
+      }
+    } catch {
+      // Tenta próximo candidato
+    }
+  }
+
+  if (!chosen) return null;
+
+  const shouldResize =
+    !chosen.isThumb || (typeof chosen.size === 'number' && chosen.size > maxRawBytes);
+
+  if (shouldResize) {
+    let manipulatedUri: string | undefined;
+    try {
+      const manipulated = await ImageManipulator.manipulateAsync(
+        chosen.uri,
+        [{ resize: { width: maxWidth } }],
+        {
+          compress,
+          format: ImageManipulator.SaveFormat.JPEG,
+          base64: true,
+        }
+      );
+      manipulatedUri = manipulated?.uri;
+      const cleanResized = (manipulated?.base64 || '').replace(/[\r\n\s]+/g, '');
+      if (cleanResized) {
+        return `data:image/jpeg;base64,${cleanResized}`;
+      }
+    } catch {
+      // Segue para leitura direta como fallback
+    } finally {
+      if (manipulatedUri && manipulatedUri !== chosen.uri) {
+        await FileSystem.deleteAsync(manipulatedUri, { idempotent: true }).catch(() => {});
+      }
+    }
+  }
+
+  try {
+    const rawContent = await FileSystem.readAsStringAsync(chosen.uri, {
+      encoding: FileSystem.EncodingType?.Base64 || 'base64',
+    });
+    const clean = (rawContent || '').replace(/[\r\n\s]+/g, '');
+    if (!clean) return null;
+    if (clean.startsWith('data:image/')) {
+      return sanitizeImageDataUri(clean);
+    }
+    return `data:${inferImageMimeType(chosen.uri, asset.mimeType)};base64,${clean}`;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Lê o conteúdo base64 de uma imagem armazenada para envio a APIs Vision ou upload incremental no Google Drive.
  */

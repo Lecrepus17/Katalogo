@@ -1,4 +1,10 @@
-import { mockPrintCalls, mockShareCalls, resetAllTestMocks } from './setup';
+import {
+  mockFileSystemFiles,
+  mockPrintCalls,
+  mockShareCalls,
+  resetAllTestMocks,
+  setMockPlatform,
+} from './setup';
 import React from 'react';
 import test, { afterEach, beforeEach, describe } from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,6 +12,10 @@ import CheckAndAddScreen from '../src/app/(tabs)/check-add';
 import { CardShareStudioModal } from '../src/components/CardShareStudioModal';
 import { CatalogPdfExportModal } from '../src/components/CatalogPdfExportModal';
 import { BEVERAGE_CAN_TEMPLATE } from '../src/data/presets/collectionPresets';
+import {
+  clearWebMediaMemoryCache,
+  processAndStoreImage,
+} from '../src/services/media/ImageStorageService';
 import {
   renderItemCardSvg,
   resolveCardDimensions,
@@ -19,6 +29,7 @@ import {
   buildCatalogPrintHtml,
   escapeHtml,
   exportCatalogPdf,
+  prepareCatalogPdfPhotoMap,
 } from '../src/utils/catalogPdfPrinter';
 import { copyToClipboard } from '../src/utils/clipboard';
 import {
@@ -231,5 +242,110 @@ describe('Exportacao PDF, Estudio de Cards, Codigos Compactos e Busca por Voz', 
 
     const market = await renderWithProviders(<CheckAndAddScreen />, { platform: 'android' });
     assert.ok(market.getByTestId('market-voice-search-btn'));
+  });
+
+  test('regressão KAT-SR4JU: PDF Android embute base64, bloqueia file:// e processa mais de 120 fotos', async () => {
+    clearWebMediaMemoryCache();
+    setMockPlatform('android');
+
+    // Nunca emite <img src="file://..."> quando photoDataUriMap não contém o item
+    const itemWithRawFileUri: CatalogItem = {
+      ...sampleItem,
+      id: 'item_raw_file',
+      media: [
+        {
+          id: 'm_raw',
+          sha256: 'sha_raw_file',
+          uri: 'file:///mock-documents/katalogo_media/full/sha_raw_file.jpg',
+          thumbnailUri: 'file:///mock-documents/katalogo_media/thumbs/sha_raw_file_thumb.jpg',
+          mimeType: 'image/jpeg',
+          isPrimary: true,
+          createdAt: '2026-01-01',
+        },
+      ],
+    };
+    const htmlWithoutMap = buildCatalogPrintHtml({
+      collection: sampleCollection,
+      template: BEVERAGE_CAN_TEMPLATE,
+      items: [itemWithRawFileUri],
+      includePhotos: true,
+    });
+    assert.ok(!htmlWithoutMap.includes('file://'));
+    assert.ok(!htmlWithoutMap.includes('<img '));
+
+    // exportCatalogPdf no Android converte automaticamente fotos locais em data:image/jpeg;base64,...
+    const stored = await processAndStoreImage('file:///camera/lata_kat_sr4ju.jpg', {
+      sourceWidth: 1200,
+      sourceHeight: 1600,
+    });
+    const itemWithStoredPhoto: CatalogItem = {
+      ...sampleItem,
+      id: 'item_stored',
+      displayTitle: 'Monster Pipeline Punch',
+      media: [stored.asset],
+    };
+    const nativeRes = await exportCatalogPdf({
+      collection: sampleCollection,
+      template: BEVERAGE_CAN_TEMPLATE,
+      items: [itemWithStoredPhoto],
+      includePhotos: true,
+    });
+    assert.equal(nativeRes.ok, true);
+    assert.equal(mockPrintCalls.length, 1);
+    const renderedHtml = mockPrintCalls[0]?.html || '';
+    assert.ok(renderedHtml.includes('data:image/jpeg;base64,'));
+    assert.ok(!renderedHtml.includes('file://'));
+
+    // Processa 130 itens com fotos únicas sem truncar em 120 e ignora arquivos inexistentes
+    const manyItems: CatalogItem[] = [];
+    for (let i = 0; i < 130; i++) {
+      const sha = `sha_bulk_${i}`;
+      const thumbUri = `file:///mock-documents/katalogo_media/thumbs/${sha}_thumb.jpg`;
+      mockFileSystemFiles.set(thumbUri, Buffer.from(`img_${i}`).toString('base64'));
+      manyItems.push({
+        ...sampleItem,
+        id: `item_bulk_${i}`,
+        displayTitle: `Lata ${i}`,
+        media: [
+          {
+            id: `m_bulk_${i}`,
+            sha256: sha,
+            uri: `file:///mock-documents/katalogo_media/full/${sha}.jpg`,
+            thumbnailUri: thumbUri,
+            mimeType: 'image/jpeg',
+            isPrimary: true,
+            createdAt: '2026-01-01',
+          },
+        ],
+      });
+    }
+    const missingItem: CatalogItem = {
+      ...sampleItem,
+      id: 'item_missing',
+      displayTitle: 'Lata Sem Arquivo',
+      media: [
+        {
+          id: 'm_missing',
+          sha256: 'sha_inexistente',
+          uri: 'file:///mock-documents/katalogo_media/full/sha_inexistente.jpg',
+          thumbnailUri: 'file:///mock-documents/katalogo_media/thumbs/sha_inexistente_thumb.jpg',
+          mimeType: 'image/jpeg',
+          isPrimary: true,
+          createdAt: '2026-01-01',
+        },
+      ],
+    };
+
+    let lastProgress = { done: 0, total: 0 };
+    const photoMap = await prepareCatalogPdfPhotoMap([...manyItems, missingItem], {
+      onProgress: (done, total) => {
+        lastProgress = { done, total };
+      },
+    });
+    assert.equal(lastProgress.total, 131);
+    assert.equal(lastProgress.done, 131);
+    assert.equal(Object.keys(photoMap).length, 130);
+    assert.ok(photoMap['sha_bulk_129']?.startsWith('data:image/jpeg;base64,'));
+    assert.equal(photoMap['sha_inexistente'], undefined);
   });
 });

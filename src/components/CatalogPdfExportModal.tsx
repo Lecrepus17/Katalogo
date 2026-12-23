@@ -12,11 +12,10 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { resolveMediaDisplayUri } from '../services/media/ImageStorageService';
 import { useTheme } from '../theme';
 import { CatalogItem, Collection, CollectionTemplate, ItemStatus } from '../types/collection';
 import { showAppAlert } from '../utils/alert';
-import { exportCatalogPdf } from '../utils/catalogPdfPrinter';
+import { exportCatalogPdf, prepareCatalogPdfPhotoMap } from '../utils/catalogPdfPrinter';
 import { useWebEscapeClose } from '../utils/webKeyboardShortcuts';
 
 interface CatalogPdfExportModalProps {
@@ -46,6 +45,7 @@ export const CatalogPdfExportModal: React.FC<CatalogPdfExportModalProps> = ({
   const [includePhotos, setIncludePhotos] = useState(true);
   const [includeAcquisition, setIncludeAcquisition] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [photoProgress, setPhotoProgress] = useState<{ done: number; total: number } | null>(null);
 
   useWebEscapeClose(visible, onClose);
 
@@ -69,16 +69,14 @@ export const CatalogPdfExportModal: React.FC<CatalogPdfExportModalProps> = ({
   const handleGenerate = async () => {
     setGenerating(true);
     try {
-      const photoDataUriMap: Record<string, string> = {};
+      let photoDataUriMap: Record<string, string> = {};
       if (includePhotos) {
         const subset =
           filterStatus === 'all' ? items : items.filter((i) => i.status === filterStatus);
-        for (const item of subset.slice(0, 120)) {
-          const asset = item.media?.[0];
-          if (!asset?.sha256 || photoDataUriMap[asset.sha256]) continue;
-          const resolved = await resolveMediaDisplayUri(asset, true);
-          if (resolved) photoDataUriMap[asset.sha256] = resolved;
-        }
+        photoDataUriMap = await prepareCatalogPdfPhotoMap(subset, {
+          onProgress: (done, total) => setPhotoProgress({ done, total }),
+        });
+        setPhotoProgress(null);
       }
 
       const res = await exportCatalogPdf({
@@ -93,6 +91,7 @@ export const CatalogPdfExportModal: React.FC<CatalogPdfExportModalProps> = ({
       showAppAlert(res.ok ? 'Catálogo PDF' : 'Atenção', res.message);
       if (res.ok) onClose();
     } finally {
+      setPhotoProgress(null);
       setGenerating(false);
     }
   };
@@ -200,7 +199,11 @@ export const CatalogPdfExportModal: React.FC<CatalogPdfExportModalProps> = ({
                 <Ionicons name="print-outline" size={18} color={colors.primaryText} />
               )}
               <Text style={[styles.primaryBtnText, { color: colors.primaryText }]}>
-                {generating ? 'Gerando PDF...' : 'Gerar Catálogo A4 (PDF)'}
+                {generating
+                  ? photoProgress && photoProgress.total > 0
+                    ? `Preparando fotos (${photoProgress.done}/${photoProgress.total})...`
+                    : 'Gerando PDF...'
+                  : 'Gerar Catálogo A4 (PDF)'}
               </Text>
             </TouchableOpacity>
           </ScrollView>

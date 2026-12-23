@@ -1,7 +1,14 @@
 import { Platform } from 'react-native';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
-import { CatalogItem, Collection, CollectionTemplate, ItemStatus } from '../types/collection';
+import { readMediaDataUriForPrint } from '../services/media/ImageStorageService';
+import {
+  CatalogItem,
+  Collection,
+  CollectionTemplate,
+  ItemMediaAsset,
+  ItemStatus,
+} from '../types/collection';
 import { downloadTextFileOnWeb } from './desktopPwa';
 
 export interface CatalogPdfOptions {
@@ -20,6 +27,75 @@ const STATUS_BADGE: Record<ItemStatus, string> = {
   wishlist: 'Wishlist',
   duplicate_trade: 'Repetida / Troca',
 };
+
+function isEmbeddableImageUri(uri?: string): uri is string {
+  return Boolean(
+    uri &&
+      (uri.startsWith('data:image/') ||
+        uri.startsWith('https://') ||
+        uri.startsWith('http://'))
+  );
+}
+
+export function getPrimaryItemMedia(item: CatalogItem): ItemMediaAsset | undefined {
+  return item.media?.find((m) => m.isPrimary) || item.media?.[0];
+}
+
+export function getCatalogMediaPhotoKey(asset?: ItemMediaAsset): string {
+  if (!asset) return '';
+  return asset.sha256 || asset.id || asset.thumbnailUri || asset.uri || '';
+}
+
+/**
+ * Resolve todas as fotos principais únicas em Data URIs seguras (`data:image/...;base64,...`)
+ * ou URLs HTTP(S), sem limite arbitrário de quantidade e com concorrência controlada.
+ */
+export async function prepareCatalogPdfPhotoMap(
+  items: CatalogItem[],
+  options?: {
+    concurrency?: number;
+    onProgress?: (done: number, total: number) => void;
+  }
+): Promise<Record<string, string>> {
+  const uniqueAssets = new Map<string, ItemMediaAsset>();
+  for (const item of items) {
+    const asset = getPrimaryItemMedia(item);
+    const key = getCatalogMediaPhotoKey(asset);
+    if (!asset || !key || uniqueAssets.has(key)) continue;
+    uniqueAssets.set(key, asset);
+  }
+
+  const entries = Array.from(uniqueAssets.entries());
+  const total = entries.length;
+  const result: Record<string, string> = {};
+  if (total === 0) return result;
+
+  const concurrency = Math.max(1, options?.concurrency ?? 6);
+  let cursor = 0;
+  let done = 0;
+
+  const worker = async () => {
+    while (cursor < total) {
+      const idx = cursor++;
+      const [key, asset] = entries[idx];
+      try {
+        const uri = await readMediaDataUriForPrint(asset);
+        if (isEmbeddableImageUri(uri || undefined)) {
+          result[key] = uri!;
+        }
+      } catch {
+        // Ignora mídia indisponível para não gerar ícone de imagem quebrada
+      } finally {
+        done++;
+        options?.onProgress?.(done, total);
+      }
+    }
+  };
+
+  const workers = Array.from({ length: Math.min(concurrency, total) }, () => worker());
+  await Promise.all(workers);
+  return result;
+}
 
 export function escapeHtml(raw: unknown): string {
   return String(raw ?? '')
@@ -62,17 +138,14 @@ export function buildCatalogPrintHtml(options: CatalogPdfOptions): string {
 
   const cardsHtml = sorted
     .map((item) => {
-      const sha = item.media?.[0]?.sha256;
-      const rawUri = (sha && photoDataUriMap[sha]) || item.media?.[0]?.thumbnailUri || item.media?.[0]?.uri;
-      const safeUri =
-        includePhotos &&
-        rawUri &&
-        (rawUri.startsWith('data:image/') ||
-          rawUri.startsWith('https://') ||
-          rawUri.startsWith('http://') ||
-          rawUri.startsWith('file://'))
-          ? escapeHtml(rawUri)
-          : '';
+      const primaryAsset = getPrimaryItemMedia(item);
+      const photoKey = getCatalogMediaPhotoKey(primaryAsset);
+      const rawUri =
+        (photoKey && photoDataUriMap[photoKey]) ||
+        primaryAsset?.thumbnailUri ||
+        primaryAsset?.uri;
+      // Bloqueia file:// e idb:// pois o WebView do expo-print no Android exibe ícone quebrado
+      const safeUri = includePhotos && isEmbeddableImageUri(rawUri) ? escapeHtml(rawUri) : '';
 
       const metaRows = template.fields
         .slice(0, 5)
@@ -138,7 +211,7 @@ export function buildCatalogPrintHtml(options: CatalogPdfOptions): string {
     .badge { display: inline-block; font-size: 9px; font-weight: 700; text-transform: uppercase; background: #ECFDF5; color: #047857; border: 1px solid #A7F3D0; border-radius: 999px; padding: 2px 7px; margin-bottom: 6px; }
     .checkbox { font-size: 18px; line-height: 1; margin-bottom: 4px; color: #0F172A; }
     .photo-wrap { width: 100%; height: 120px; display: flex; align-items: center; justify-content: center; background: #F8FAFC; border-radius: 6px; margin-bottom: 6px; overflow: hidden; }
-    .photo-wrap img { max-width: 100%; max-height: 100%; object-fit: contain; }
+    .photo-wrap img { width: auto; height: auto; display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
     h3 { margin: 0 0 6px; font-size: 12px; line-height: 1.3; }
     .meta { font-size: 10px; color: #334155; line-height: 1.45; }
     .barcode { margin-top: 5px; font-size: 9px; color: #64748B; font-family: monospace; }
@@ -175,7 +248,18 @@ export function buildCatalogPrintHtml(options: CatalogPdfOptions): string {
 export async function exportCatalogPdf(
   options: CatalogPdfOptions
 ): Promise<{ ok: boolean; uri?: string; message: string }> {
-  const html = buildCatalogPrintHtml(options);
+  let effectiveOptions = options;
+  if (options.includePhotos !== false && options.photoDataUriMap === undefined) {
+    const filterStatus = options.filterStatus ?? 'all';
+    const filtered =
+      filterStatus === 'all'
+        ? options.items
+        : options.items.filter((item) => item.status === filterStatus);
+    const resolvedMap = await prepareCatalogPdfPhotoMap(filtered);
+    effectiveOptions = { ...options, photoDataUriMap: resolvedMap };
+  }
+
+  const html = buildCatalogPrintHtml(effectiveOptions);
 
   if (Platform.OS === 'web') {
     if (typeof window !== 'undefined' && typeof window.open === 'function') {

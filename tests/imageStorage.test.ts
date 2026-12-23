@@ -7,6 +7,7 @@ import {
   getLocalMediaStorageStats,
   hasLocalMedia,
   processAndStoreImage,
+  readMediaDataUriForPrint,
   readStoredMediaBase64,
   resolveMediaDisplayUri,
   storeRestoredMediaBase64,
@@ -103,4 +104,61 @@ test('limpa arquivos temporários, mede armazenamento e remove mídias órfãs n
   const statsAfter = await getLocalMediaStorageStats();
   assert.equal(statsAfter.fullCount, 1);
   assert.equal(statsAfter.thumbCount, 1);
+});
+
+test('readMediaDataUriForPrint converte imagens para data URI em Android e Web e limpa cache temporário', async () => {
+  setMockPlatform('android');
+  const stored = await processAndStoreImage('file:///camera/lata_pdf.jpg', {
+    sourceWidth: 1200,
+    sourceHeight: 1600,
+  });
+
+  // Converte thumbnail file:// diretamente em data URI
+  const thumbDataUri = await readMediaDataUriForPrint(stored.asset);
+  assert.ok(thumbDataUri && thumbDataUri.startsWith('data:image/jpeg;base64,'));
+  assert.ok(!/\s/.test(thumbDataUri!));
+
+  // Cenário pós-sync (PC -> Android): metadado traz idb://, mas arquivo existe no caminho canônico local
+  const syncedDataUri = await readMediaDataUriForPrint({
+    ...stored.asset,
+    uri: `idb://full/${stored.asset.sha256}`,
+    thumbnailUri: `idb://thumbs/${stored.asset.sha256}`,
+  });
+  assert.ok(syncedDataUri && syncedDataUri.startsWith('data:image/jpeg;base64,'));
+
+  // Remove thumbnail e força fallback pela imagem full (redimensionada e com limpeza de mock-cache)
+  mockFileSystemFiles.delete(stored.asset.thumbnailUri);
+  const resizedFromFull = await readMediaDataUriForPrint(stored.asset);
+  assert.ok(resizedFromFull && resizedFromFull.startsWith('data:image/jpeg;base64,'));
+  const cachedLeftovers = Array.from(mockFileSystemFiles.keys()).filter((k) =>
+    k.startsWith('file:///mock-cache/')
+  );
+  assert.equal(cachedLeftovers.length, 0);
+
+  // Força redimensionamento quando thumbnail ultrapassa maxRawBytes
+  mockFileSystemFiles.set(stored.asset.thumbnailUri, 'A'.repeat(200));
+  const resizedLargeThumb = await readMediaDataUriForPrint(stored.asset, { maxRawBytes: 50 });
+  assert.ok(resizedLargeThumb && resizedLargeThumb.startsWith('data:image/jpeg;base64,'));
+  assert.equal(
+    Array.from(mockFileSystemFiles.keys()).filter((k) => k.startsWith('file:///mock-cache/')).length,
+    0
+  );
+
+  // Arquivo inexistente retorna null
+  const missing = await readMediaDataUriForPrint({
+    ...stored.asset,
+    sha256: 'sha_nao_existe',
+    uri: 'file:///mock-documents/katalogo_media/full/sha_nao_existe.jpg',
+    thumbnailUri: 'file:///mock-documents/katalogo_media/thumbs/sha_nao_existe_thumb.jpg',
+  });
+  assert.equal(missing, null);
+
+  // Web PWA: resolve data URI a partir do store Web (idb://)
+  setMockPlatform('web');
+  const webStored = await processAndStoreImage('data:image/jpeg;base64,webpdf123');
+  const webDataUri = await readMediaDataUriForPrint({
+    ...webStored.asset,
+    thumbnailUri: `idb://thumbs/${webStored.asset.sha256}`,
+  });
+  assert.ok(webDataUri && webDataUri.startsWith('data:image/jpeg;base64,'));
 });
