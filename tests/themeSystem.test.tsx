@@ -278,13 +278,55 @@ test('getKatalogoTheme mantém retrocompatibilidade e resolveKatalogoTheme faz f
   assert.equal(fallback.name, 'Claro Mercado');
 });
 
-test('AtmosphericBackground e CustomBottomTabBar renderizam em Web e Android', async () => {
+test('AtmosphericBackground e CustomBottomTabBar renderizam em Web e Android sem círculos sobrepostos', async () => {
   const webBg = await renderWithProviders(<AtmosphericBackground />, { platform: 'web' });
   assert.ok(webBg.getByTestId('atmospheric-background'));
   await cleanup();
 
-  const androidBg = await renderWithProviders(<AtmosphericBackground />, { platform: 'android' });
-  assert.ok(androidBg.getByTestId('atmospheric-background'));
+  const androidBgRender = await renderWithProviders(<AtmosphericBackground />, { platform: 'android' });
+  const androidBg = androidBgRender.getByTestId('atmospheric-background');
+  assert.ok(androidBg);
+  assert.equal(
+    androidBg.children.length,
+    0,
+    'Android não deve renderizar Views circulares sobrepostas dentro de AtmosphericBackground'
+  );
+  const bgStyle = (androidBg as any).style || {};
+  const bgImage = String(bgStyle.backgroundImage || '');
+  assert.ok(
+    bgImage.includes('radial-gradient') && bgImage.includes('linear-gradient'),
+    `Android backgroundImage deve combinar radial-gradient e linear-gradient (recebido: "${bgImage}")`
+  );
+  assert.ok(
+    !bgImage.includes('transparent'),
+    `backgroundImage não deve usar keyword transparent para evitar banding escuro (${bgImage})`
+  );
+  assert.ok(
+    /rgba\(\d+,\s*\d+,\s*\d+,\s*0\)/.test(bgImage),
+    `backgroundImage deve finalizar stops radiais em rgba(r, g, b, 0) (${bgImage})`
+  );
+  const darkBase = getKatalogoTheme('dark');
+  const sampleTokens = resolveVisualStyleTokens(
+    darkBase,
+    resolveStyledThemeColors(darkBase, 'vitrine_vidro'),
+    'vitrine_vidro'
+  );
+  assert.ok(
+    !sampleTokens.gradient.webCssBackground.includes('transparent'),
+    `token webCssBackground não deve usar transparent (${sampleTokens.gradient.webCssBackground})`
+  );
+  assert.ok(
+    /rgba\(\d+,\d+,\d+,0\)/.test(sampleTokens.gradient.webCssBackground),
+    `token webCssBackground deve finalizar stops radiais em rgba(r,g,b,0) sem espaços (${sampleTokens.gradient.webCssBackground})`
+  );
+  await cleanup();
+
+  await AsyncStorage.setItem(VISUAL_STYLE_STORAGE_KEY, 'e_ink');
+  const eInkAndroidRender = await renderWithProviders(<AtmosphericBackground />, { platform: 'android' });
+  const eInkAndroidBg = eInkAndroidRender.getByTestId('atmospheric-background');
+  assert.equal(eInkAndroidBg.children.length, 0);
+  const eInkBgImage = String(((eInkAndroidBg as any).style || {}).backgroundImage || '');
+  assert.equal(eInkBgImage, '', 'Estilo e_ink no Android deve limpar backgroundImage para fundo sólido puro');
   await cleanup();
 
   await AsyncStorage.setItem(VISUAL_STYLE_STORAGE_KEY, 'arcade_crt');

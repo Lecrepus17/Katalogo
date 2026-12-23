@@ -10,7 +10,7 @@
 ---
 
 ## 🚀 Resumo do Próximo Release v0.6.1 (Changelog de Usuário)
-*(Nenhuma atualização pendente registrada neste ciclo ainda)*
+* **Corrigido o fundo em gradiente no Android APK**: substituídos os círculos translúcidos sobrepostos por shaders nativos reais (`backgroundImage` com `radial-gradient` + `linear-gradient` do React Native 0.88+), eliminando os círculos claros no celular e mantendo o modo *E-Ink Contraste Puro* totalmente sólido.
 
 ---
 
@@ -20,10 +20,12 @@
 - *(Nenhuma modificação técnica registrada neste ciclo ainda)*
 
 ### 🐛 Correções de Bugs (Fixes)
-- *(Nenhuma correção registrada neste ciclo ainda)*
+- **`src/components/AtmosphericBackground.tsx`**: remove os 5 `<View>` circulares sobrepostos (`orbOuter`, `orbMid`, `orbCore`, `orbBottomOuter`, `orbBottomCore`) e a prop `experimental_backgroundImage` no Android/iOS, passando a renderizar shaders nativos via `backgroundImage` (com limpeza explícita para `undefined` no estilo `e_ink`).
+- **`src/theme/visualStyles.ts`**: adiciona `hexToRgbaCss()` sem espaços internos (`rgba(r,g,b,a)`) e refina `buildAtmosphericGradient()` com 3 stops explícitos terminando em `rgba(r,g,b,0)` (sem a keyword `transparent`), evitando falhas no parser nativo `CSSBackgroundImage.h` e banding escuro (padrão do commit `68c2e2d` do `OrdoCompanion`).
 
 ### 🧪 Testes Automatizados
-- *(Aguardando novos testes do ciclo)*
+- **`tests/themeSystem.test.tsx`**: expande o teste de `AtmosphericBackground` no Android para garantir `children.length === 0`, presença de `radial-gradient` + `linear-gradient`, ausência de `transparent`, stops terminando em `rgba(r,g,b,0)` sem espaços no token e limpeza de `backgroundImage` no estilo `e_ink`.
+- `npm run test:all` validado (`tsc --noEmit` limpo, **74/74** testes passando).
 
 ---
 

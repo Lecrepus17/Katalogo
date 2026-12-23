@@ -12,6 +12,18 @@ Registro das alterações prontas para commit no padrão **Conventional Commits*
 
 ## 📜 Histórico de Commits Recentes
 
+### ✅ 13. Correção do gradiente atmosférico nativo no Android APK (padrão OrdoCompanion `68c2e2d`):
+- **Título**: `fix(theme,android,tests,docs): substitui circulos sobrepostos por gradiente nativo real no APK`
+- **Comando isolado**:
+```bash
+git add src/theme/visualStyles.ts src/components/AtmosphericBackground.tsx tests/themeSystem.test.tsx docs/ATUALIZACOES_PENDENTES.md docs/COMMITS_PENDENTES.md
+git commit -m "fix(theme,android,tests,docs): substitui circulos sobrepostos por gradiente nativo real no APK"
+```
+- **Descrição**:
+  - Adiciona `hexToRgbaCss()` em `src/theme/visualStyles.ts` sem espaços internos e 3 stops radiais explícitos terminando em `rgba(r,g,b,0)` (sem `transparent`)
+  - Remove os 5 `<View>` circulares sobrepostos em `src/components/AtmosphericBackground.tsx` e aplica `backgroundImage` nativo do RN 0.88+ (limpando para `undefined` no `e_ink`)
+  - Expande `tests/themeSystem.test.tsx` validando renderização nativa sem círculos, stops RGBA e modo `e_ink` (`npm run test:all` verde, 74/74)
+
 ### ✅ Preparação da Release v0.6.0 (versionCode 6):
 ```bash
 git add package.json app.json version.json docs/RELEASE_NOTES.md docs/HISTORICO_RELEASES.md docs/ATUALIZACOES_PENDENTES.md docs/COMMITS_PENDENTES.md
