@@ -12,6 +12,12 @@ Registro das alterações prontas para commit no padrão **Conventional Commits*
 
 ## 📜 Histórico de Commits Recentes
 
+### ✅ Preparação da Release v0.6.0 (versionCode 6):
+```bash
+git add package.json app.json version.json docs/RELEASE_NOTES.md docs/HISTORICO_RELEASES.md docs/ATUALIZACOES_PENDENTES.md docs/COMMITS_PENDENTES.md
+git commit -m "chore(release): prepara versao v0.6.0 (versionCode 6)"
+git tag v0.6.0
+```
 ### ✅ 12. Sistema de 10 Estilos de Interface Gráfica (inspirado no OrdoCompanion):
 - **Título**: `feat(theme,ui,tests,docs): implementa 10 estilos de interface grafica combinaveis com temas e modos`
 - **Descrição**:
