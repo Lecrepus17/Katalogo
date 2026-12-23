@@ -4,6 +4,13 @@ Arquivo histórico contendo o registro imutável de cada versão lançada.
 
 ---
 
+## 🚀 Release v0.6.1 (2026-12-23)
+
+### Resumo de Usuário (GitHub Release Notes)
+* **Corrigido o fundo em gradiente no Android APK**: substituídos os círculos translúcidos sobrepostos por shaders nativos reais (`backgroundImage` com `radial-gradient` + `linear-gradient` do React Native 0.88+), eliminando os círculos claros no celular e mantendo o modo *E-Ink Contraste Puro* totalmente sólido.
+
+---
+
 ## 🚀 Release v0.6.0 (2026-12-23)
 
 ### Resumo de Usuário (GitHub Release Notes)

@@ -1,11 +1,8 @@
-# 🥫 Katalogo v0.6.0
+# 🥫 Katalogo v0.6.1
 
-## 🚀 Principais Novidades da v0.6.0
+## 🚀 Principais Novidades da v0.6.1
 
-- Novo sistema de **10 Estilos de Interface Gráfica** (inspirado no Ordo Companion), combináveis livremente com os 7 temas de cor e modos Claro/Escuro (**140 combinações visuais**): *Vitrine de Vidro*, *Galeria & Museu*, *Neo-Brutalismo Pop*, *Terminal Arcade CRT*, *Diário de Colecionador*, *Gôndola Industrial*, *Alumínio Escovado*, *Álbum Polaroid*, *Soft Craft* e *E-Ink Contraste Puro*.
-- Novo fundo atmosférico reativo ao tema e estilo, barra inferior customizável (incluindo modo cápsula flutuante) e **botão de paleta na Prateleira** abrindo o seletor rápido de Aparência & Estilos.
-- Corrigida a exportação de **Catálogo em PDF no Android** (`KAT-SR4JU`): agora todas as fotos (inclusive coleções com mais de 120 itens, como 185+) são compactadas e embutidas corretamente no PDF em vez de exibir o ícone de imagem quebrada.
-- Adicionado indicador de progresso (`Preparando fotos (X/Y)...`) durante a geração do PDF com imagens.
+* **Corrigido o fundo em gradiente no Android APK**: substituídos os círculos translúcidos sobrepostos por shaders nativos reais (`backgroundImage` com `radial-gradient` + `linear-gradient` do React Native 0.88+), eliminando os círculos claros no celular e mantendo o modo *E-Ink Contraste Puro* totalmente sólido.
 
 ---
 
